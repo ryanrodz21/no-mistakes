@@ -643,6 +643,11 @@ type RunInfo struct {
 	// RetriedBy names the run that continued this failed run.
 	RetryOf   *RunRetryInfo `json:"retry_of,omitempty"`
 	RetriedBy string        `json:"retried_by,omitempty"`
+	// ReusedValidation names the earlier run whose validation this run
+	// carried instead of running it (reuse_identical_validation). Nil when the
+	// run validated its own head, or when a later revalidation replaced every
+	// carried step.
+	ReusedValidation *ValidationReuseInfo `json:"reused_validation,omitempty"`
 	// StateRev is the monotonic run-state revision this snapshot is at least
 	// as new as. It is sampled before the database read, so every event at or
 	// below it is already reflected here and every event above it still
@@ -661,6 +666,17 @@ type RunRetryInfo struct {
 	Round             int            `json:"round"`
 	Error             string         `json:"error"`
 	CheckpointHeadSHA string         `json:"checkpoint_head_sha"`
+}
+
+// ValidationReuseInfo is the audit link from a run to the earlier run whose
+// identical-tree validation it carried: that run, the head it validated, the
+// tree and diff-base tree both heads share, and the steps still carried.
+type ValidationReuseInfo struct {
+	RunID         string           `json:"run_id"`
+	SourceHeadSHA string           `json:"source_head_sha"`
+	HeadTree      string           `json:"head_tree"`
+	BaseTree      string           `json:"base_tree"`
+	Steps         []types.StepName `json:"steps"`
 }
 
 // WorkScopeDocumentLintHousekeeping identifies the one agent invocation that

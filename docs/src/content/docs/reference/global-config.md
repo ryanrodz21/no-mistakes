@@ -58,6 +58,10 @@ log_level: info
 
 session_reuse: true
 
+reuse_identical_validation: false
+
+keep_awake: false
+
 worktree_roots:
   /Users/you/src/my-repo: /Users/you/work/my-repo-runs
 
@@ -974,6 +978,57 @@ When resume is unavailable or fails, the fix turn falls back to a cold run or a 
 Session identities are persisted only as minimum local resume metadata, never as prompts or transcripts; Pi's own session directory retains its native transcript. Keep Pi's session directory private, and keep any `--session-dir` or `PI_CODING_AGENT_SESSION_DIR` setting stable while a run is active so a daemon restart can find the fixer session.
 The [daemon crash-recovery reference](/no-mistakes/concepts/daemon/#crash-recovery) owns which parked gates can resume or reconcile after a restart.
 Set `false` to force every agent invocation cold.
+
+### reuse_identical_validation
+
+Opt-in reuse of an earlier run's Review, Test, Document, and Lint results for a head whose content they already validated.
+
+|         |        |
+| ------- | ------ |
+| Type    | `bool` |
+| Default | `false` |
+
+```yaml
+reuse_identical_validation: true
+```
+
+The motivating cases are an empty commit pushed only to trigger a deployment and a rebase that did not change the branch's diff. Without this key every new push runs the full pipeline again, even when nothing a validation step reads has changed.
+
+When `true`, a new run that reaches Review first looks for an earlier run on the same repository and branch that validated a head with the same identity, and when it finds one it carries that run's Review, Test, Document, and Lint results (and any [gate](/no-mistakes/reference/repo-config/#gates) anchored on them) and continues at Push. Push, PR, and CI still run for the new head. The identity is all of:
+
+- the new head's git **tree**;
+- the tree of the **merge base** Review takes the diff against, resolved from a fresh fetch of the run's effective base branch, and that branch's name, so the change itself is byte-identical and not only the final tree;
+- a digest of the configuration: this binary's version, build and a hash of the executable itself (so two development builds never share a verdict), this file as written, the effective repository configuration (including the trusted `commands.*`, `agent`, and every review and test instruction), the bytes of the trusted `test.instructions_file` and `test.path_instructions` files, the run's model and reviewer profiles, its quota-routed agent order, and its caller restrictions;
+- the run's intent and its source, and the exact sequence of carried steps.
+
+The trusted default-branch commit is not part of the identity, because it moves on every merge; what it contributes to a verdict is the configuration and files listed above.
+
+The earlier run's evidence is reused only when every claim is proven again at reuse time, never read from the record alone: its recorded head and base commits still exist and still have those trees, its Review through Lint rows all completed in this run's step order, and its review approval is still the one recorded. A skipped, failed, or still-pending step, a run with a [verification plan](/no-mistakes/reference/cli/#other-run-options), a branch with an [uncertified pipeline range](/no-mistakes/reference/pipeline-steps/#review), an `axi retry` continuation, a run that skips any carried step, and a run whose configuration could not be identified never reuse and never record. A validation step approved by an operator carries exactly as recorded, including a Test `override_reason`, so an approval is never laundered into a clean pass. Any doubt runs the validation instead, and the Review step log names the reason.
+
+Each run whose Review through Lint completed records its validated head just before Push, provided the diff base has not moved since Review started; a revalidation (for example after a CI repair) deletes that record first, and Push writes a fresh one when validation completes again. A run that reused validation records its own head too, so repeated identical pushes keep reusing.
+
+The run's review approval moves to the new head only when Review approved this exact tree; when later steps committed on top of the approved head, the approval stays on that head and the new head must descend from it, the same continuity [Push](/no-mistakes/reference/pipeline-steps/#push) already requires. See [the gate model](/no-mistakes/concepts/gate-model/#identical-tree-validation-reuse).
+
+A reuse is never silent. `no-mistakes axi status` shows a `reused_validation` object with the source run, its head, the shared trees, and the carried steps; each carried step's log (`no-mistakes axi logs --step <step>`) names the run whose evidence it reused; and the PR body states which steps did not run for this head and adds a `reused_validation` field to the [pipeline step attestation](/no-mistakes/reference/pipeline-steps/#pipeline-step-attestation). Because the new head was not tested itself, the attestation omits `live_validation` for it.
+
+Global-only: the evidence it trusts is this machine's own run history in the local database, so the decision to trust it belongs to the operator of that machine, and no pushed branch or repository configuration can turn it on. A repository that wants to refuse reused verdicts can check the attestation's `reused_validation` field in its own required check.
+
+### keep_awake
+
+Opt-in: keep this Mac from idle-sleeping while any run is active.
+
+|         |        |
+| ------- | ------ |
+| Type    | `bool` |
+| Default | `false` |
+
+```yaml
+keep_awake: true
+```
+
+When `true` on macOS, the daemon holds an idle-sleep assertion from the moment a run is admitted until no run is active: it runs `/usr/bin/caffeinate -i -w <daemon pid>`, which prevents idle system sleep (the display may still sleep) and ends by itself when the daemon exits, including on a crash. A run counts as active while it is executing, parked at a gate waiting for you, or watching CI, so a run that stays open in the CI step keeps the Mac awake until it ends or is handed off. A sleep the user asks for (closing the lid on battery, the Apple menu) is not prevented. If the assertion ends unexpectedly while runs are active, the daemon takes a new one. The setting is re-read whenever a run starts or ends. On other systems the key is accepted and does nothing.
+
+Global-only: it governs this machine's power policy, never a repository's.
 
 ### quota_routing
 

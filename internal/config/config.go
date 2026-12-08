@@ -262,7 +262,18 @@ type GlobalConfig struct {
 	// run session-free so the rereview never resumes the session whose
 	// findings prescribed the fixes it certifies. Default true; set
 	// session_reuse: false to force every invocation cold.
-	SessionReuse  bool          `yaml:"-"`
+	SessionReuse bool `yaml:"-"`
+	// ReuseIdenticalValidation lets a run whose head tree, diff base, and
+	// configuration are identical to a head an earlier run on the same branch
+	// already validated carry that run's Review, Test, Document, and Lint
+	// results instead of re-running them. Default false. Global-only: the
+	// evidence it trusts is this machine's own run history, so no pushed
+	// branch may turn it on.
+	ReuseIdenticalValidation bool `yaml:"-"`
+	// KeepAwake holds a macOS idle-sleep assertion while any run is active.
+	// Default false; a no-op on other systems. Global-only: it governs this
+	// machine's power policy, never a repository's.
+	KeepAwake     bool          `yaml:"-"`
 	ForgeProfiles ForgeProfiles `yaml:"forge_profiles"`
 	// ProviderPlugins are operator-installed PR/CI provider executables keyed
 	// by plugin name. Global-only: see ProviderPlugin.
@@ -330,6 +341,8 @@ type globalConfigRaw struct {
 	LogLevel                  string                     `yaml:"log_level"`
 	EvidenceDir               string                     `yaml:"evidence_dir"`
 	SessionReuse              *bool                      `yaml:"session_reuse"`
+	ReuseIdenticalValidation  bool                       `yaml:"reuse_identical_validation"`
+	KeepAwake                 bool                       `yaml:"keep_awake"`
 	AutoFix                   AutoFixRaw                 `yaml:"auto_fix"`
 	CI                        CIRaw                      `yaml:"ci"`
 	Rebase                    RebaseRaw                  `yaml:"rebase"`
@@ -1052,10 +1065,14 @@ type Config struct {
 	GateReconcileTimeout      time.Duration
 	LogLevel                  string
 	SessionReuse              bool
-	Eval                      Eval
-	Worktree                  Worktree
-	Commands                  Commands
-	CommandOverrides          map[string]CommandOverride
+	// ValidationReuse is the per-run identical-tree validation reuse policy
+	// (see GlobalConfig.ReuseIdenticalValidation). The daemon fills Digest at
+	// run start; an empty Digest disables both recording and reuse.
+	ValidationReuse  ValidationReuse
+	Eval             Eval
+	Worktree         Worktree
+	Commands         Commands
+	CommandOverrides map[string]CommandOverride
 	// ReviewAgentTimeoutTightened is set when the trusted repository's
 	// review.agent_timeout cut the Review budget below the global one. It is
 	// kept apart from AgentTimeoutsConfigured because that flag is read for
@@ -1526,6 +1543,21 @@ type WorktreeRaw struct {
 // daemon.cleanupOrphanWorktrees for the crash-recovery counterpart, which
 // runs only at startup). Zero Retention disables age-based reaping and zero
 // MaxRuns disables the count ceiling, matching Evidence.
+// ValidationReuse is the resolved identical-tree validation reuse policy for
+// one run. Digest identifies every configuration input that can change what
+// Review, Test, Document, or Lint conclude about a tree; the daemon computes it
+// when the run starts, and only a run with the same Digest may reuse or be
+// reused.
+type ValidationReuse struct {
+	Enabled bool
+	Digest  string
+}
+
+// Active reports whether this run may record or reuse validation evidence.
+func (v ValidationReuse) Active() bool {
+	return v.Enabled && strings.TrimSpace(v.Digest) != ""
+}
+
 type Worktree struct {
 	Retention time.Duration
 	MaxRuns   int
@@ -1809,6 +1841,17 @@ gate_reconcile_timeout: "30s"
 # its fixes. Supported for claude, codex, grok, and pi; other agents run cold.
 # Set false to force every agent invocation cold.
 session_reuse: true
+
+# Carry an earlier run's Review, Test, Document, and Lint results when a new
+# run's head has the exact tree, diff base, and configuration of a head an
+# earlier run on the same branch validated (an empty commit pushed to trigger a
+# deployment, or a rebase that changed nothing). The run, its logs, and the PR
+# name the run whose evidence was reused. Optional, global only, off by default.
+# reuse_identical_validation: true
+
+# Keep this Mac from idle-sleeping while any run is active (macOS only;
+# optional, global only, off by default).
+# keep_awake: true
 
 # Quota-aware agent routing (optional, global only, off by default). When
 # enabled, no-mistakes reads one snapshot from the local quota-axi tool at the
@@ -3144,6 +3187,8 @@ func LoadGlobalFromBytes(data []byte) (*GlobalConfig, error) {
 	if raw.SessionReuse != nil {
 		cfg.SessionReuse = *raw.SessionReuse
 	}
+	cfg.ReuseIdenticalValidation = raw.ReuseIdenticalValidation
+	cfg.KeepAwake = raw.KeepAwake
 	if err := applyQuotaRoutingOverrides(&cfg.QuotaRouting, raw.QuotaRouting); err != nil {
 		return nil, err
 	}
@@ -4504,6 +4549,7 @@ func merge(global *GlobalConfig, repo *RepoConfig, override *RepositoryOverride)
 		GateReconcileTimeout:      global.GateReconcileTimeout,
 		LogLevel:                  global.LogLevel,
 		SessionReuse:              global.SessionReuse,
+		ValidationReuse:           ValidationReuse{Enabled: global.ReuseIdenticalValidation},
 		// Eval is global-only by design (see GlobalConfig.Eval), so it is
 		// copied straight through with no repository override step. Worktree
 		// is global-only for the same reason (see GlobalConfig.Worktree).

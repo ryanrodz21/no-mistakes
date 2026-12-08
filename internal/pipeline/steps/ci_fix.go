@@ -1086,7 +1086,35 @@ func attestationPolicyFrom(sctx *pipeline.StepContext) pipelineAttestationPolicy
 	if sctx != nil && sctx.Config != nil {
 		policy.AllowTestCommandOverride = strings.TrimSpace(sctx.Config.Test.AllowApproveOverFailure)
 	}
+	policy.ReusedValidation = reusedValidationFor(sctx)
 	return policy
+}
+
+// reusedValidationFor reads the run's validation-reuse link and the steps it
+// still carries. A step a later revalidation re-ran is no longer carried, so it
+// drops out of the claim; with none left there is no claim at all.
+func reusedValidationFor(sctx *pipeline.StepContext) *pipelineAttestationReuse {
+	if sctx == nil || sctx.DB == nil || sctx.Run == nil {
+		return nil
+	}
+	link, err := sctx.DB.GetValidationReuse(sctx.Run.ID)
+	if err != nil || link == nil {
+		return nil
+	}
+	steps, err := sctx.DB.GetStepsByRun(sctx.Run.ID)
+	if err != nil {
+		return nil
+	}
+	reuse := &pipelineAttestationReuse{FromHeadSHA: link.SourceHeadSHA, Tree: link.HeadTree, BaseTree: link.BaseTree, runID: link.SourceRunID}
+	for _, step := range steps {
+		if step.CarriedFrom != nil && *step.CarriedFrom != "" && step.Status == types.StepStatusCompleted {
+			reuse.Steps = append(reuse.Steps, step.StepName)
+		}
+	}
+	if len(reuse.Steps) == 0 {
+		return nil
+	}
+	return reuse
 }
 
 // restampPRAttestation re-reads the current PR body, rewrites only the live

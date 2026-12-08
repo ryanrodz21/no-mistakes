@@ -271,6 +271,39 @@ CREATE TABLE IF NOT EXISTS run_retries (
     checkpoint_head_sha TEXT NOT NULL,
     created_at          INTEGER NOT NULL
 );
+
+-- One row per run whose Review through Lint all completed for one head
+-- (reuse_identical_validation): the head it would push, the exact trees that
+-- identify its change, and the digest of every configuration input that could
+-- change a validation verdict. A later run on the branch with the same trees and
+-- digest may carry that run's step results. A revalidation deletes the row
+-- before it runs, so the record never outlives the validation it describes.
+CREATE TABLE IF NOT EXISTS validation_records (
+    run_id                   TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+    repo_id                  TEXT NOT NULL,
+    branch                   TEXT NOT NULL,
+    head_sha                 TEXT NOT NULL,
+    head_tree                TEXT NOT NULL,
+    base_sha                 TEXT NOT NULL,
+    base_tree                TEXT NOT NULL,
+    review_approved_head_sha TEXT NOT NULL,
+    reuse_key                TEXT NOT NULL,
+    created_at               INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_validation_records_lookup ON validation_records (repo_id, branch, head_tree, created_at DESC);
+
+-- One row per run that carried an earlier run's validation instead of running
+-- it: the audit link every surface (axi, logs, PR body, attestation) reads.
+-- source_run_id is not a foreign key, so the trail survives the source run's
+-- deletion.
+CREATE TABLE IF NOT EXISTS validation_reuses (
+    run_id          TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+    source_run_id   TEXT NOT NULL,
+    source_head_sha TEXT NOT NULL,
+    head_tree       TEXT NOT NULL,
+    base_tree       TEXT NOT NULL,
+    created_at      INTEGER NOT NULL
+);
 `
 
 // migrationStatements hold additive schema changes applied to databases that

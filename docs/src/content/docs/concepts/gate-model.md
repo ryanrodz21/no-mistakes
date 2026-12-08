@@ -221,6 +221,36 @@ retry can still resolve the branch. AXI reconciles before its ordinary submissio
 push and restores an archived ref after a failed submission if no intervening
 ref has appeared. Neither path forces the private mirror.
 
+### Identical-tree validation reuse
+
+Push publishes only a head the run's durable review approval covers: the
+approved head itself or a descendant of it. Normally only a completed Review
+step grants that approval. Under the opt-in
+[`reuse_identical_validation`](/no-mistakes/reference/global-config/#reuse_identical_validation)
+a run may instead carry the Review, Test, Document, and Lint results of an
+earlier run that validated a head with the same tree, the same diff base tree,
+and the same configuration digest and intent. The carry is the one other way a
+run gains review approval, and it is bounded so that it never approves content
+no completed Review approved:
+
+- The new head's tree and base tree are recomputed from the commits, and the
+  earlier run's recorded head and base must still resolve to those exact trees.
+  A record is a claim to re-prove, never evidence on its own.
+- The earlier run's Review through Lint rows must all be completed, and its
+  durable review approval must still be the one the record names, so a run
+  whose approval a CI repair later revoked is never reused.
+- The approval moves to the new head only when the earlier Review approved this
+  exact tree. When later steps committed on top of the approved head, the
+  approval stays on that head and the new head must descend from it - the
+  continuity Push already enforces for the earlier run.
+- The carry, the approval, and the audit link that names the earlier run are
+  written in one transaction.
+
+The trusted-config boundary is unchanged: the key is global-only, so no pushed
+branch can enable it, and the trusted configuration a run loads is part of the
+digest, so a reused verdict was always produced under the same trusted
+commands, agent, and instructions.
+
 ### Daemon
 
 The daemon owns long-running work: creating worktrees, running the pipeline,

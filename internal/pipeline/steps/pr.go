@@ -1034,10 +1034,7 @@ func (s *PRStep) buildPipelineSectionFor(sctx *pipeline.StepContext, provider sc
 		rounds[sr.ID] = r
 	}
 
-	policy := pipelineAttestationPolicy{}
-	if sctx.Config != nil {
-		policy.AllowTestCommandOverride = strings.TrimSpace(sctx.Config.Test.AllowApproveOverFailure)
-	}
+	policy := attestationPolicyFrom(sctx)
 	pipelineMD, riskLine = buildPipelineSummaryFor(steps, rounds, sctx.Run.HeadSHA, provider, policy)
 	if s.headProofUnavailable != "" {
 		intro := noMistakesPRSignature + " " + s.headProofUnavailable

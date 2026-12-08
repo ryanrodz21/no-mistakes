@@ -1054,3 +1054,24 @@ func withdrawnFindings(findings Findings) []types.WithdrawnFinding {
 	}
 	return withdrawn
 }
+
+// ValidationBase resolves the commit Review diffs this run's head against,
+// exactly as Execute does, for identical-tree validation reuse. Unlike Execute
+// it never falls back to a recorded base: a base it cannot resolve from the
+// fetched integration branch is a reason not to reuse.
+func (s *ReviewStep) ValidationBase(sctx *pipeline.StepContext) (string, string, error) {
+	baseBranch := effectivePRBaseBranch(sctx)
+	if !sctx.EvalReplay {
+		if err := fetchRunUpstreamBranch(sctx.Ctx, sctx, baseBranch); err != nil {
+			return "", "", fmt.Errorf("fetch base branch %q: %w", baseBranch, err)
+		}
+	}
+	base, err := mergeBaseWithRunBranch(sctx.Ctx, sctx, baseBranch)
+	if err != nil {
+		return "", "", err
+	}
+	if base == "" {
+		return "", "", fmt.Errorf("no merge base with base branch %q", baseBranch)
+	}
+	return base, runIntegrationRef(sctx, baseBranch), nil
+}
