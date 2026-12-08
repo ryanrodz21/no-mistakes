@@ -75,9 +75,13 @@ type RunManager struct {
 	runQueue          []queuedRun
 	nextAdmission     uint64
 	maxConcurrentRuns int
-	wg                sync.WaitGroup // tracks background run goroutines
-	shuttingDown      atomic.Bool    // prevents new runs during shutdown
-	restart           restartState   // restart scheduled for an update; see restart_when_idle.go
+	// keepAwakeEnabled is the global keep_awake setting, reloaded with the
+	// execution cap; keepAwake is the assertion it governs. Both guarded by mu.
+	keepAwakeEnabled bool
+	keepAwake        keepAwake
+	wg               sync.WaitGroup // tracks background run goroutines
+	shuttingDown     atomic.Bool    // prevents new runs during shutdown
+	restart          restartState   // restart scheduled for an update; see restart_when_idle.go
 
 	afterRetryProof func() // test seam: runs between HandleRetry's proof and the launch
 	db              *db.DB
@@ -135,7 +139,7 @@ func NewRunManager(database *db.DB, p *paths.Paths, stepFactory StepFactory) *Ru
 	if stepFactory == nil {
 		stepFactory = func() []pipeline.Step { return steps.AllSteps() }
 	}
-	return &RunManager{
+	m := &RunManager{
 		executors:       make(map[string]*pipeline.Executor),
 		cancels:         make(map[string]context.CancelCauseFunc),
 		dones:           make(map[string]chan struct{}),
@@ -149,6 +153,12 @@ func NewRunManager(database *db.DB, p *paths.Paths, stepFactory StepFactory) *Ru
 		stateRevs:       make(map[string]int64),
 		completedRuns:   make(map[string]bool),
 	}
+	m.keepAwake.resync = func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.syncKeepAwakeLocked()
+	}
+	return m
 }
 
 type recoveredRunPlan struct {
@@ -2276,6 +2286,15 @@ func (m *RunManager) startRunWithIntentSourceLocked(ctx context.Context, repo *d
 		trackStartFailure("record_quota_routing")
 		return "", err
 	}
+	// An empty digest turns reuse_identical_validation off for this run, so
+	// an input that cannot be identified is never a reason to reuse.
+	if cfg.ValidationReuse.Enabled {
+		digest, err := validationConfigDigest(ctx, wtDir, trustedSHA, globalCfg, effectiveRepoCfg, cfg, run, quotaRecord)
+		if err != nil {
+			slog.Warn("validation reuse disabled for this run", "run_id", run.ID, "error", err)
+		}
+		cfg.ValidationReuse.Digest = digest
+	}
 
 	// Configuration decides this run's gates exactly once, here, and the
 	// resolved list is recorded before the executor can write a single step
@@ -2840,6 +2859,9 @@ func (m *RunManager) Shutdown() {
 	case <-time.After(30 * time.Second):
 		slog.Warn("timed out waiting for runs to finish during shutdown")
 	}
+	m.mu.Lock()
+	m.keepAwake.set(false)
+	m.mu.Unlock()
 }
 
 // HandleCancel stops an active run and propagates cancellation to the executor.

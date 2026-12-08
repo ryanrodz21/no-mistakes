@@ -106,6 +106,11 @@ type Executor struct {
 	shared   *RunShared
 	workDir  string
 
+	// validationBaseAtReview is the diff base resolved when Review last
+	// started (or was reused) under reuse_identical_validation. A validation
+	// record is written only for a head whose base still matches it.
+	validationBaseAtReview string
+
 	// Ephemeral proof only: recovered runs earn no retry credit.
 	crashRetryBaseSHA   string
 	crashRetryRecovered bool
@@ -608,6 +613,25 @@ func (e *Executor) Execute(ctx context.Context, run *db.Run, repo *db.Repo, work
 			e.emitStepEventWithFindingsAndError(ipc.EventStepCompleted, run, repo, step.Name(), string(types.StepStatusSkipped), "", "", nil)
 			continue
 		}
+		if reuse := e.validationReuseActive(run); reuse && step.Name() == types.StepReview {
+			if revalidating {
+				e.validationBaseAtReview = ""
+				if identity, err := e.currentValidationIdentity(ctx, run, repo, workDir); err == nil {
+					e.validationBaseAtReview = identity.baseSHA
+				}
+			} else {
+				next, err := e.reuseIdenticalValidation(ctx, run, repo, workDir, logDir, stepRecords)
+				if err != nil {
+					return e.failRun(run, repo, err, ctx)
+				}
+				if next != i {
+					i = next - 1
+					continue
+				}
+			}
+		} else if reuse && step.Name() == types.StepPush {
+			e.recordValidation(ctx, run, repo, workDir)
+		}
 		state, err := e.durableExecutionState(sr.ID)
 		if err != nil {
 			return e.failRun(run, repo, fmt.Errorf("restore step %s execution state: %w", step.Name(), err), ctx)
@@ -704,6 +728,12 @@ func (e *Executor) prepareRestart(runID string, name types.StepName, currentInde
 		return 0, fmt.Errorf("invalid restart boundary")
 	}
 	if err := e.db.ResetStepsFrom(runID, e.steps[index].Name().Order()); err != nil {
+		return 0, err
+	}
+	// The record describes the head that is about to be revalidated, so it
+	// must not outlive the restart; Push writes a fresh one if validation
+	// completes again.
+	if err := e.db.DeleteValidationRecord(runID); err != nil {
 		return 0, err
 	}
 	if name == types.StepReview {

@@ -48,6 +48,7 @@ func (m *RunManager) executionCapLocked() int {
 		global, err = config.LoadGlobalFromBytes(data)
 		if err == nil {
 			m.maxConcurrentRuns = global.MaxConcurrentRuns
+			m.keepAwakeEnabled = global.KeepAwake
 		}
 	}
 	if err != nil {
@@ -100,6 +101,9 @@ func (m *RunManager) admitRun(sequence uint64, qe queuedRun) {
 func (m *RunManager) pumpQueue() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// Every run admission and every run end passes through here, so this is
+	// the one place the keep_awake assertion follows the active-run count.
+	defer m.syncKeepAwakeLocked()
 	maxConc := m.executionCapLocked()
 	for !m.shuttingDown.Load() && len(m.runQueue) > 0 && m.slotFreeLocked(maxConc) {
 		i := 0

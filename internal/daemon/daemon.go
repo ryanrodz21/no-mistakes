@@ -1748,6 +1748,17 @@ func runToInfo(d *db.DB, r *db.Run, steps []*db.StepResult) *ipc.RunInfo {
 	if link, err := d.GetRunRetryBySource(r.ID); err == nil && link != nil {
 		info.RetriedBy = link.RunID
 	}
+	if link, err := d.GetValidationReuse(r.ID); err == nil && link != nil {
+		reused := &ipc.ValidationReuseInfo{RunID: link.SourceRunID, SourceHeadSHA: link.SourceHeadSHA, HeadTree: link.HeadTree, BaseTree: link.BaseTree}
+		for _, s := range steps {
+			if s.CarriedFrom != nil && *s.CarriedFrom != "" {
+				reused.Steps = append(reused.Steps, s.StepName)
+			}
+		}
+		if len(reused.Steps) > 0 {
+			info.ReusedValidation = reused
+		}
+	}
 	if len(steps) > 0 {
 		info.Steps = make([]ipc.StepResultInfo, 0, len(steps))
 		for _, s := range steps {

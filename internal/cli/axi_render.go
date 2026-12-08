@@ -141,6 +141,7 @@ type runView struct {
 	TestOverrideReason string
 	RetryOf            *ipc.RunRetryInfo
 	RetriedBy          string
+	ReusedValidation   *ipc.ValidationReuseInfo
 }
 
 func runViewFromIPC(r *ipc.RunInfo) runView {
@@ -159,6 +160,7 @@ func runViewFromIPC(r *ipc.RunInfo) runView {
 		VerificationPlan:   r.VerificationPlan,
 		RetryOf:            r.RetryOf,
 		RetriedBy:          r.RetriedBy,
+		ReusedValidation:   r.ReusedValidation,
 	}
 	if payload, err := quotarouting.ParseRecord(r.QuotaRouting); err != nil {
 		slog.Warn("run carries an unreadable quota routing record", "run", r.ID, "error", err)
@@ -521,6 +523,20 @@ func runObjectFieldWithKey(key string, rv runView) toon.Field {
 	}
 	if rv.RetriedBy != "" {
 		fields = append(fields, toon.Field{Key: "retried_by", Value: rv.RetriedBy})
+	}
+	if r := rv.ReusedValidation; r != nil {
+		names := make([]string, 0, len(r.Steps))
+		for _, step := range r.Steps {
+			names = append(names, string(step))
+		}
+		fields = append(fields, toon.Field{Key: "reused_validation", Value: toon.NewObject(
+			toon.Field{Key: "from_run", Value: r.RunID},
+			toon.Field{Key: "from_head", Value: shortSHA(r.SourceHeadSHA)},
+			toon.Field{Key: "tree", Value: shortSHA(r.HeadTree)},
+			toon.Field{Key: "base_tree", Value: shortSHA(r.BaseTree)},
+			toon.Field{Key: "steps", Value: strings.Join(names, ",")},
+			toon.Field{Key: "reason", Value: "identical tree, diff base, and configuration; these steps were not re-run"},
+		)})
 	}
 	if p := rv.VerificationPlan; p != nil {
 		fields = append(fields, toon.Field{Key: "verification_plan", Value: toon.NewObject(

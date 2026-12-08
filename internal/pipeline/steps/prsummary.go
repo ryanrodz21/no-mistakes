@@ -61,6 +61,24 @@ type pipelineAttestation struct {
 	// has not opted in. Additive: older attestations without the field are
 	// read as not opted in.
 	AllowTestCommandOverride string `json:"allow_test_command_override,omitempty"`
+	// ReusedValidation is present when the listed steps were carried from an
+	// earlier run that validated a head with this head's exact tree and diff
+	// base (reuse_identical_validation), so a consumer can tell a reused
+	// verdict from one produced for this head. Additive: older attestations
+	// without the field were never reused.
+	ReusedValidation *pipelineAttestationReuse `json:"reused_validation,omitempty"`
+}
+
+// pipelineAttestationReuse names the validated head whose evidence a reusing
+// run carried, the tree both heads share, and the carried steps.
+type pipelineAttestationReuse struct {
+	FromHeadSHA string           `json:"from_head_sha"`
+	Tree        string           `json:"tree"`
+	BaseTree    string           `json:"base_tree"`
+	Steps       []types.StepName `json:"steps"`
+	// runID is local-only context for the human-readable notice; it is not
+	// part of the machine-readable attestation.
+	runID string
 }
 
 type pipelineAttestationStep struct {
@@ -126,6 +144,7 @@ func BuildPipelineSummaryFor(steps []*db.StepResult, rounds map[string][]*db.Ste
 
 type pipelineAttestationPolicy struct {
 	AllowTestCommandOverride string
+	ReusedValidation         *pipelineAttestationReuse
 }
 
 func buildPipelineSummaryFor(steps []*db.StepResult, rounds map[string][]*db.StepRound, headSHA string, provider scm.Provider, policy pipelineAttestationPolicy) (string, string) {
@@ -164,6 +183,10 @@ func buildPipelineSummaryFor(steps []*db.StepResult, rounds map[string][]*db.Ste
 	b.WriteString("\n\n")
 	if flavor == prBodyHTML {
 		b.WriteString(buildPipelineAttestationWithPolicy(steps, rounds, headSHA, policy))
+		b.WriteString("\n\n")
+	}
+	if notice := reusedValidationNotice(policy.ReusedValidation); notice != "" {
+		b.WriteString(notice)
 		b.WriteString("\n\n")
 	}
 	for i, detail := range detailBlocks {
@@ -233,6 +256,7 @@ func newPipelineAttestation(steps []*db.StepResult, rounds map[string][]*db.Step
 		return false
 	})
 	attestation.LiveValidation = attestedLiveValidation(steps, rounds, headSHA)
+	attestation.ReusedValidation = policy.ReusedValidation
 	return attestation
 }
 
@@ -1799,4 +1823,23 @@ func stepDisplayName(name types.StepName) string {
 	default:
 		return string(name)
 	}
+}
+
+// reusedValidationNotice states, in the PR body, that the listed steps were
+// not run for this head and whose evidence stands in for them, so a reused
+// verdict never reads as a fresh one.
+func reusedValidationNotice(reuse *pipelineAttestationReuse) string {
+	if reuse == nil || len(reuse.Steps) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(reuse.Steps))
+	for _, step := range reuse.Steps {
+		names = append(names, string(step))
+	}
+	source := fmt.Sprintf("head `%s`", shortObjectID(reuse.FromHeadSHA))
+	if reuse.runID != "" {
+		source = fmt.Sprintf("head `%s`, which no-mistakes run `%s` validated", shortObjectID(reuse.FromHeadSHA), reuse.runID)
+	}
+	return fmt.Sprintf("**Validation reused:** %s did not run for this head. Its tree `%s` and its diff against base tree `%s` are identical to %s with the same configuration and intent; the step details below are that run's.",
+		strings.Join(names, ", "), shortObjectID(reuse.Tree), shortObjectID(reuse.BaseTree), source)
 }

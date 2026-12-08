@@ -120,6 +120,8 @@ Each process is asked to exit first and only forcibly killed if it is still runn
 A process can still escape that tree by detaching itself into its own session, so when a run finishes the daemon also terminates anything still standing in that run's worktree before removing the directory.
 That sweep is scoped by working directory: it never touches a worktree whose run is still active, and it can never reach a process working outside `~/.no-mistakes/worktrees/` or outside a run worktree a run record names in a configured worktree root.
 
+With [`keep_awake`](/no-mistakes/reference/global-config/#keep_awake) on, the daemon also keeps a Mac from idle-sleeping while any run is active, through a `caffeinate` assertion tied to the daemon's own process ID so that it can never outlive the daemon.
+
 On Linux, a step that exhausts memory fails only its own run.
 Configured commands, agent subprocesses, and managed agent servers raise their `oom_score_adj` so the kernel OOM killer picks them before the daemon.
 The generated systemd unit sets `OOMPolicy=continue`, so one killed step no longer stops the whole service and fails every other in-flight run with "daemon shutting down".
