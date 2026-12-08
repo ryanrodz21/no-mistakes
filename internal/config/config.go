@@ -284,11 +284,12 @@ type GlobalConfig struct {
 	Intent GlobalIntentRaw
 	Test   TestRaw
 	// Review carries the operator's own review guidance for every gated
-	// repository. Only path_instructions exists here: like review_agents it
-	// comes from this machine, never from a pushed branch, and it can only add
-	// requirements to a review, so it sits outside the trusted-default-branch
-	// boundary. Merge renders it alongside, never instead of, the repository's
-	// trusted rules.
+	// repository. Like review_agents it comes from this machine, never from a
+	// pushed branch, so it sits outside the trusted-default-branch boundary:
+	// path_instructions can only add requirements to a review (Merge renders
+	// them alongside, never instead of, the repository's trusted rules), and
+	// incremental only changes how a fix round's re-review earns the same
+	// full coverage record.
 	Review OperatorReviewRaw
 	// Eval is resolved at load time because it is global-only: it describes
 	// this machine's local eval corpus (disk, retention, whether review rounds
@@ -408,6 +409,15 @@ type RepositoryTestRaw struct {
 // one parks the gate for a human and stays the repository's decision.
 type OperatorReviewRaw struct {
 	PathInstructions []PathInstruction `yaml:"path_instructions"`
+	// Incremental opts this machine (or one repository_overrides entry) into
+	// incremental fix-round re-reviews, like ReviewRaw.Incremental. It is an
+	// operator choice about how this machine spends review turns, in the same
+	// family as review_agents and review_agent_timeout, and it never waives
+	// coverage: the review step still certifies a head only with a coverage
+	// record over every trusted reviewable path, and carries a path forward
+	// only on proof that its content is identical to what an earlier round of
+	// the same run reviewed. No pushed branch can reach it.
+	Incremental bool `yaml:"incremental"`
 }
 
 // GlobalPRRaw contains machine-wide PR presentation defaults.
@@ -589,6 +599,15 @@ type ReviewRaw struct {
 	// the thing the timeout gates and must not be able to loosen, or choose,
 	// the budget of its own review.
 	AgentTimeout string `yaml:"agent_timeout"`
+	// Incremental turns on incremental re-reviews after a fix round: the
+	// review that follows a fix round in the same run, at the same base and
+	// under the same trusted config and reviewer, reviews only the files the
+	// fix changed plus every file a previous finding is anchored to, and
+	// carries the earlier round's coverage for every file whose content is
+	// byte-identical to what that round reviewed. Anything the review step
+	// cannot prove falls back to a full review. Off by default; trusted
+	// default-branch copy only, like the rest of this block.
+	Incremental bool `yaml:"incremental"`
 }
 
 // PRIntentRaw configures the public presentation of the run's unchanged intent.
@@ -1219,6 +1238,11 @@ type Review struct {
 	// RepositoryPathInstructions come from the repository_overrides entry
 	// matching the repository's remote.
 	RepositoryPathInstructions []PathInstruction
+	// Incremental is true when a fix round's re-review may carry earlier
+	// coverage for byte-identical files (see ReviewRaw.Incremental). Any of
+	// the trusted repository config, the global review block, or the matching
+	// repository_overrides entry turns it on.
+	Incremental bool
 }
 
 // PathInstructionSource is one provenance-labeled set of review path
@@ -4507,6 +4531,7 @@ func merge(global *GlobalConfig, repo *RepoConfig, override *RepositoryOverride)
 			Conversation:           repo.Review.Conversation,
 			PathInstructions:       resolvePathInstructions(repo.Review.PathInstructions),
 			GlobalPathInstructions: resolvePathInstructions(global.Review.PathInstructions),
+			Incremental:            repo.Review.Incremental || global.Review.Incremental,
 		},
 		PR:              pr,
 		ForgeProfiles:   global.ForgeProfiles,
@@ -4531,6 +4556,7 @@ func merge(global *GlobalConfig, repo *RepoConfig, override *RepositoryOverride)
 	if override != nil {
 		cfg.CommandOverrides = copyCommandOverrides(override.Commands)
 		cfg.Review.RepositoryPathInstructions = resolvePathInstructions(override.Review.PathInstructions)
+		cfg.Review.Incremental = cfg.Review.Incremental || override.Review.Incremental
 		cfg.Document.RepositoryInstructions = strings.TrimSpace(override.Document.Instructions)
 		cfg.Test.RepositoryInstructions = strings.TrimSpace(override.Test.Instructions)
 		if len(override.ReviewAgents) > 0 {

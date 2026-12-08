@@ -96,6 +96,7 @@ rebase:
 
 review:
   path_instructions: []
+  incremental: false
 
 commit:
   fix_message: "chore(no-mistakes-{{.Step}}): {{.Summary}}"
@@ -1266,8 +1267,24 @@ This global list together with each `repository_overrides` list is checked when 
 The repository's trusted list changes independently, so the combined set is checked again when each run starts and when a run is recovered after a daemon restart: a run whose combined rules exceed a limit fails before any step runs or resumes, with an error naming each source's entry count, rather than silently dropping a rule.
 Shorten or remove your machine-local entries to fix it.
 
-Only `path_instructions` is accepted under this block. `review.conversation` stays a repository decision, because an open question parks the gate.
+Only `path_instructions` and [`incremental`](#reviewincremental) are accepted under this block. `review.conversation` stays a repository decision, because an open question parks the gate.
 Changes apply to the next run, and to a run recovered after a daemon restart, which re-reads this file.
+
+### review.incremental
+
+Turns on incremental re-reviews after a fix round for every repository this machine gates, without waiting for a repository to commit the trusted [`review.incremental`](/no-mistakes/reference/repo-config/#reviewincremental) to its default branch. That reference owns the behavior: the re-review after a fix round is held to the files the fix changed plus every file a finding is anchored to, and carries the previous round's coverage for byte-identical files, falling back to a full review whenever continuity cannot be proven.
+
+| | |
+|---|---|
+| Type | boolean |
+| Default | `false` |
+
+```yaml
+review:
+  incremental: true
+```
+
+It is on for a run when this key, the matching [`repository_overrides`](#repository_overrides) entry's `review.incremental`, or the repository's trusted `review.incremental` is `true`; to scope it to one repository, set it only in that repository's override. It is a machine-local choice about how review turns are spent, like [`review_agents`](#review_agents), and it never waives coverage: a clean review still certifies the head only with a coverage record over every trusted reviewable path. A pushed branch cannot set it.
 
 ### commit.fix_message
 
@@ -1467,7 +1484,7 @@ repository_overrides:
 `document.instructions` is added to the document step's prompt in a labeled section before the repository's trusted [`document.instructions`](/no-mistakes/reference/repo-config/#documentinstructions), and like that field it augments the built-in placement policy and cannot weaken it.
 `test.instructions` is added to the Test step's repair and evidence prompts in a labeled section before the repository's trusted [`test.instructions`](/no-mistakes/reference/repo-config/#testinstructions) runbook.
 All three are additive only: the repository's trusted values still apply in full, and a pushed branch can supply none of them.
-Under `review` only `path_instructions` is accepted, under `document` only `instructions`, and under `test` only `instructions`; settings that could weaken a gate, such as `no_ci`, `allow_repo_commands`, or `pr.base_branch`, are not accepted here.
+Under `review` only `path_instructions` and [`incremental`](#reviewincremental) are accepted, under `document` only `instructions`, and under `test` only `instructions`; settings that could weaken a gate, such as `no_ci`, `allow_repo_commands`, or `pr.base_branch`, are not accepted here.
 Changes apply to the next run, and to a run recovered after a daemon restart, which re-reads this file.
 
 Eval replay cases store no remote URL, so a replay does not apply a matching entry's review, documentation, or test guidance.

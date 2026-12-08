@@ -239,6 +239,15 @@ Previous review findings to address:
 		})
 	}
 
+	// An opt-in incremental re-review holds this round's checklist to the
+	// files the fix changed or that still carry a finding, and carries the
+	// fixed round's coverage for the byte-identical rest. nil is a full review.
+	incremental := planIncrementalReview(sctx, baseSHA, reviewTargetSHA, reviewable)
+	checklist := reviewable
+	if incremental != nil {
+		checklist = incremental.fresh
+	}
+
 	// Ask agent to review. This fresh deadline is invocation-owned: a
 	// successful fixer above cannot consume any of this independent,
 	// session-free turn's review_agent_timeout allowance.
@@ -382,7 +391,7 @@ Risk assessment (after listing all findings):
 		reviewScope,
 		baseBranch,
 		ignorePatterns,
-		reviewCoverageSection(reviewable),
+		reviewCoverageSection(checklist)+incrementalReviewSection(incremental),
 		historySection,
 		pathInstructions,
 		agent.MemoryFilesRule,
@@ -491,6 +500,13 @@ Risk assessment (after listing all findings):
 		}
 	}
 
+	// The carried paths join the reviewer's own record before the coverage
+	// check, so the focused completion turn below covers only fresh paths the
+	// reviewer missed and the strict check still runs over the whole set.
+	if incremental != nil {
+		findings.ReviewedPaths = mergeReviewedPaths(findings.ReviewedPaths, incremental.carried)
+	}
+
 	// Phase ownership boundary: drop findings that only claim later pipeline-
 	// owned delivery (push/PR/CI for this run) has not happened yet. Prompt
 	// guidance alone is not enough - models still emit these under
@@ -549,6 +565,10 @@ Risk assessment (after listing all findings):
 		}
 	}
 	findings.ReviewCoverageScope = currentReviewCoverageScope(sctx, baseSHA, reviewTargetSHA, reviewable)
+	if incremental != nil {
+		findings.ReviewCoverageScope.CarriedFromRoundID = incremental.sourceRoundID
+		findings.ReviewCoverageScope.CarriedPaths = append([]string(nil), incremental.carried...)
+	}
 	findingsJSON, _ := json.Marshal(findings)
 
 	return approvedReviewOutcome(reviewTargetSHA, &pipeline.StepOutcome{

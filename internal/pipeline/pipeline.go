@@ -70,6 +70,14 @@ type StepContext struct {
 	// CoverageContinuation names the exact stored round accepted at the gate.
 	// The real review consumer re-reads and validates its scope before reuse.
 	CoverageContinuation *db.StepRound
+	// IncrementalReviewSourceRoundID names the stored review round whose
+	// findings the live loop just dispatched to this fix round. The executor
+	// sets it only when it dispatches a Review fix round in-process and clears
+	// it after every execution, so a recovered, restarted, or answer round
+	// never has one. It is a claim, not evidence: the review step re-reads that
+	// round and proves continuity before it carries any coverage forward, and
+	// runs a full review otherwise.
+	IncrementalReviewSourceRoundID string
 	// CarriedFindings is the outstanding set an ANSWER round carries in, minus
 	// the reviewer's own open-question rows (see answerRoundCarriedFindings),
 	// so the finalize turn re-adjudicates by id only findings it made itself.

@@ -26,7 +26,7 @@ After refusal, run `no-mistakes axi sync --recover` from the registered working 
 :::caution[Security: gate-control fields are read from the default branch]
 `commands.*` and `gates[].command` execute arbitrary shell on the daemon host via `sh -c` / `cmd.exe /c`, and `agent` selects which process launches there (including ordered fallback lists, ACP aliases such as `cursor` and `devin`, and `acp:` targets) with the maintainer's credentials.
 To prevent a supply-chain attack where a contributor lands a hostile value on a gated branch, the daemon always reads **`commands` and `agent` from your default branch**, never from the pushed SHA, and reads them at the exact commit a fresh fetch resolved. The trusted default branch belongs to the run's [integration remote](/no-mistakes/reference/cli/#other-run-options), which defaults to `origin`. A stale cached ref cannot serve a value the live default branch removed.
-The daemon also reads `document.instructions`, `review.conversation`, `review.path_instructions`, `review.agent_timeout`, `review.max_fix_rounds`, `review.prepare`, `gates`, `auto_fix.gates`, `protected_paths`, `disable_project_settings`, `no_ci`, `ci.rerun_transient`, `ci.revalidate_repairs`, `ci.required_reviews`, `ci.review_bot_comments`, `ci.rebase_behind`, `ci.carry_review_on_replay`, `ci.release_after_checks_pass`, `ci.instructions`, `ci.remote_only_verification`, `rebase.strategy`, `rebase.signoff`, `test.prepare`, `test.base_attribution`, `test.instructions`, `test.instructions_file`, `test.path_instructions`, `test.allow_approve_over_failure`, `test.evidence.branch`, `intent.check`, `pr.template`, `pr.publish_intent`, `pr.intent`, `pr.appendix`, `pr.title_check`, and `pr.title_check_attempts` only from that trusted copy.
+The daemon also reads `document.instructions`, `review.conversation`, `review.path_instructions`, `review.agent_timeout`, `review.max_fix_rounds`, `review.prepare`, `review.incremental`, `gates`, `auto_fix.gates`, `protected_paths`, `disable_project_settings`, `no_ci`, `ci.rerun_transient`, `ci.revalidate_repairs`, `ci.required_reviews`, `ci.review_bot_comments`, `ci.rebase_behind`, `ci.carry_review_on_replay`, `ci.release_after_checks_pass`, `ci.instructions`, `ci.remote_only_verification`, `rebase.strategy`, `rebase.signoff`, `test.prepare`, `test.base_attribution`, `test.instructions`, `test.instructions_file`, `test.path_instructions`, `test.allow_approve_over_failure`, `test.evidence.branch`, `intent.check`, `pr.template`, `pr.publish_intent`, `pr.intent`, `pr.appendix`, `pr.title_check`, and `pr.title_check_attempts` only from that trusted copy.
 `pr.base_branch` is trusted-default-branch-only as well, but unlike those fields it follows the same `allow_repo_commands: true` opt-in exception as `commands`/`agent` (see [`pr.base_branch`](#prbase_branch) below).
 If the default branch cannot be fetched and resolved to a readable commit, or its present `.no-mistakes.yaml` cannot be read and parsed, the run aborts before launching an agent. The pre-admission `intent.check` fetch is the exception: if that fetch fails, intent checks are unavailable/off for that launch, a warning is logged, and the same failed result is reused by trusted-config loading without retrying.
 A readable default-branch tree with no `.no-mistakes.yaml` is valid and uses defaults.
@@ -590,6 +590,24 @@ When the final allowed rereview leaves findings, Review **parks** with every rem
 The limit is pinned before Review starts and survives daemon recovery and validation restarts in that run. Editing config does not extend or reduce an active run's budget. A new run gets a fresh budget; a run already in Review before this feature remains unbounded. The pushed branch cannot set, change, or remove the limit, even with `allow_repo_commands: true`. Negative and non-integer values fail configuration loading.
 
 This is a round-count budget, not a cumulative time or token budget, a change to rereview scope, or a cancellation/custody mechanism. Other steps are unaffected.
+
+### review.incremental
+
+**Type:** boolean. **Default:** `false`. Trusted default-branch copy only, even with `allow_repo_commands: true`; the operator can also turn it on machine-wide or for one repository with the global [`review.incremental`](/no-mistakes/reference/global-config/#reviewincremental).
+
+```yaml
+review:
+  incremental: true
+```
+
+Opts into **incremental re-reviews after a fix round**. Off, every re-review after a fix round reviews the whole branch diff again. On, the re-review that follows a fix round in the same run is held only to the files that still need judging, and carries the previous round's coverage for the rest:
+
+- **Reviewed again:** every file whose content changed since the round whose findings the fixer was given, every file an outstanding or selected finding is anchored to, and every file that round did not cover. The reviewer verifies each previous finding there, and can still read the whole repository, including the carried files, for context; a finding the fix caused in a carried file is reported there.
+- **Carried:** every other reviewable file, because its committed content at the new head is byte-identical to what that round reviewed and covered.
+
+A clean re-review still certifies the head only with `reviewed_paths` covering every trusted reviewable path: the carried files join the reviewer's own record, and a fresh file the reviewer skipped still gets the focused coverage pass or parks. Carried coverage never clears a finding, because no file with a finding is ever carried.
+
+The re-review falls back to a full review, and says why in the step log, whenever continuity cannot be proven: the base or the trusted config changed, a different reviewer serves the new round (`review_agents.reviewer_after_round`), the round being built on is no longer the latest stored round or has no valid coverage record, a finding has no file anchor, the worktree is not exactly the head under review, or the fix round was not dispatched by the live review loop (a daemon restart, a validation restart, an answer round, or a coverage continuation). The initial review of every run is always full.
 
 ### review.prepare
 

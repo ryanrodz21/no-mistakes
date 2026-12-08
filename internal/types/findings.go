@@ -316,6 +316,11 @@ type ReviewCoverageScope struct {
 	TrustedConfigSHA string   `json:"trusted_config_sha"`
 	Paths            []string `json:"paths"`
 	SourceRoundID    string   `json:"source_round_id,omitempty"`
+	// CarriedFromRoundID and CarriedPaths record an incremental re-review:
+	// the reviewed_paths entries this round carried, unreviewed, from the
+	// named earlier round of the same run because their content is identical.
+	CarriedFromRoundID string   `json:"carried_from_round_id,omitempty"`
+	CarriedPaths       []string `json:"carried_paths,omitempty"`
 }
 
 // Findings is the structured findings payload exchanged across pipeline, IPC, and TUI.

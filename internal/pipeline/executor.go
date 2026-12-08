@@ -1648,6 +1648,7 @@ rounds:
 			e.ciMonitorLifecycle(run.ID, false)
 		}
 		sctx.CoverageContinuation = nil
+		sctx.IncrementalReviewSourceRoundID = ""
 		if refusal := ProtectedPathOutcome(err); refusal != nil {
 			outcome, err = refusal, nil
 		}
@@ -1850,6 +1851,7 @@ rounds:
 				if carryFindings {
 					pendingVerificationIDs = combineFindingIDLists(pendingVerificationIDs, findingIDList(fixableFindings))
 					selectedOutstandingIDs = combineFindingIDLists(selectedOutstandingIDs, findingIDList(fixableFindings))
+					sctx.IncrementalReviewSourceRoundID = currentRoundID
 				}
 				nextTrigger = "auto_fix"
 				continue rounds
@@ -2005,6 +2007,7 @@ rounds:
 					newPendingIDs := combineSelectedFindingIDs(response.findingIDs, selectedForPersistence)
 					pendingVerificationIDs = combineFindingIDLists(pendingVerificationIDs, newPendingIDs)
 					selectedOutstandingIDs = combineFindingIDLists(selectedOutstandingIDs, newPendingIDs)
+					sctx.IncrementalReviewSourceRoundID = currentRoundID
 				}
 				nextTrigger = "auto_fix"
 				e.emitStepEventWithFindingsAndError(ipc.EventStepCompleted, run, repo, stepName, string(types.StepStatusFixing), "", "", nil)
