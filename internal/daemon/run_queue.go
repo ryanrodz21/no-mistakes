@@ -30,12 +30,64 @@ type queuedRun struct {
 	spawn     func()
 }
 
+// slotWaiter is an admitted run that gave its slot back and is ready to work
+// again. granted is closed under m.mu once the slot is its own.
+type slotWaiter struct {
+	runID   string
+	granted chan struct{}
+}
+
 // slotFreeLocked reports whether a new execution may start under the given
 // cap. A non-positive cap means unlimited. Callers must hold m.mu: the
 // executors count and the queue change only under it, so check-and-register
 // stays atomic.
 func (m *RunManager) slotFreeLocked(maxConc int) bool {
-	return maxConc <= 0 || len(m.executors) < maxConc
+	return maxConc <= 0 || len(m.executors)-len(m.slotless) < maxConc
+}
+
+// releaseSlot gives back the slot of an admitted run that stopped working
+// without ending, so a parked run cannot block the queue for days.
+func (m *RunManager) releaseSlot(runID string) {
+	m.mu.Lock()
+	if m.executors[runID] == nil || m.slotless[runID] {
+		m.mu.Unlock()
+		return
+	}
+	m.slotless[runID] = true
+	m.mu.Unlock()
+	m.pumpQueue()
+}
+
+// acquireSlot takes back the slot releaseSlot gave up, waiting for one to free
+// if it must. It is a no-op for a run that still holds its slot.
+func (m *RunManager) acquireSlot(ctx context.Context, runID string, waiting func()) error {
+	m.mu.Lock()
+	if !m.slotless[runID] {
+		m.mu.Unlock()
+		return nil
+	}
+	w := slotWaiter{runID: runID, granted: make(chan struct{})}
+	m.slotWaiters = append(m.slotWaiters, w)
+	m.mu.Unlock()
+	m.pumpQueue()
+	select {
+	case <-w.granted:
+		return nil
+	default:
+	}
+	slog.Info("run waiting for an execution slot", "run_id", runID)
+	waiting()
+	select {
+	case <-w.granted:
+		return nil
+	case <-ctx.Done():
+		m.mu.Lock()
+		m.slotWaiters = slices.DeleteFunc(m.slotWaiters, func(other slotWaiter) bool {
+			return other.granted == w.granted
+		})
+		m.mu.Unlock()
+		return context.Cause(ctx)
+	}
 }
 
 // executionCapLocked reloads the cap while m.mu is held. Read the file directly:
@@ -105,6 +157,14 @@ func (m *RunManager) pumpQueue() {
 	// the one place the keep_awake assertion follows the active-run count.
 	defer m.syncKeepAwakeLocked()
 	maxConc := m.executionCapLocked()
+	// A woken run goes before a fresh one: it was admitted first, and someone
+	// has just answered it.
+	for !m.shuttingDown.Load() && len(m.slotWaiters) > 0 && m.slotFreeLocked(maxConc) {
+		next := m.slotWaiters[0]
+		m.slotWaiters = slices.Delete(m.slotWaiters, 0, 1)
+		delete(m.slotless, next.runID)
+		close(next.granted)
+	}
 	for !m.shuttingDown.Load() && len(m.runQueue) > 0 && m.slotFreeLocked(maxConc) {
 		i := 0
 		if maxConc <= 0 {

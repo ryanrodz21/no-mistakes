@@ -605,24 +605,187 @@ func TestMaxConcurrentRuns_RecoveredParkedRunsShareCap(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 	}
-	if err := m.HandleRespond(ids[1], types.StepDocument, types.ActionApprove, nil); err == nil {
-		t.Fatal("queued recovered run accepted approval while the first held its slot")
-	}
+	// Parked runs hold no slot, so both take their answer. Only one works.
 	approve(ids[0])
 	expectQueuedBranch(t, started, "feature/first")
-	if err := m.HandleRespond(ids[1], types.StepDocument, types.ActionApprove, nil); err == nil {
-		t.Fatal("second recovered run resumed before the first executor finished")
-	}
+	approve(ids[1])
 	expectNoQueuedBranch(t, started)
 	if err := m.HandleCancel(ids[0]); err != nil {
 		t.Fatal(err)
 	}
-	approve(ids[1])
 	expectQueuedBranch(t, started, "feature/second")
 	if err := m.HandleCancel(ids[1]); err != nil {
 		t.Fatal(err)
 	}
 	waitForRunTerminalStatus(t, d, ids[1])
+}
+
+// parkThenBlock parks a run at a gate, then blocks once it is approved.
+type parkThenBlock struct{ started chan string }
+
+func (s parkThenBlock) steps() []pipeline.Step {
+	return []pipeline.Step{
+		&mockApprovalStep{name: types.StepDocument},
+		&notifyBlockStep{name: types.StepLint, started: s.started},
+	}
+}
+
+func approveWhenParked(t *testing.T, p *paths.Paths, runID string) {
+	t.Helper()
+	client, err := ipc.Dial(p.Socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var result ipc.RespondResult
+		err := client.Call(ipc.MethodRespond, &ipc.RespondParams{RunID: runID, Step: types.StepDocument, Action: types.ActionApprove}, &result)
+		if err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("run %s never accepted approval: %v", runID, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func waitForAllParked(t *testing.T, d *db.DB, ids ...string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for _, id := range ids {
+		for {
+			run, err := d.GetRun(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if run.AwaitingAgentSince != nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("run %s never parked", id)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+}
+
+func submitQueueBranches(t *testing.T, p *paths.Paths, d *db.DB, name string, branches ...string) []string {
+	t.Helper()
+	repo, head := setupTestGitRepo(t, p, d, name)
+	var ids []string
+	for _, branch := range branches {
+		gitCmd(t, p.RepoDir(repo.ID), "update-ref", "refs/heads/"+branch, head)
+		ids = append(ids, submitBranchRun(t, p, p.RepoDir(repo.ID), branch, head))
+	}
+	return ids
+}
+
+// A run parked at a gate gives its slot to the next one, and an answered run
+// waits its turn without starting work beside the run that took the slot.
+func TestMaxConcurrentRuns_ParkedRunFreesSlot(t *testing.T) {
+	started := make(chan string, 4)
+	p, d := startTestDaemonWithMaxConcurrentRuns(t, 1, parkThenBlock{started}.steps)
+	ids := submitQueueBranches(t, p, d, "parked-frees", "feature/a", "feature/b", "feature/c")
+
+	waitForAllParked(t, d, ids...)
+	// All three reached their gate though the cap is one and none was answered.
+	approveWhenParked(t, p, ids[2])
+	expectQueuedBranch(t, started, "feature/c")
+	approveWhenParked(t, p, ids[1])
+	approveWhenParked(t, p, ids[0])
+	expectNoQueuedBranch(t, started)
+
+	cancelRun(t, p, ids[2])
+	expectQueuedBranch(t, started, "feature/b")
+	expectNoQueuedBranch(t, started)
+	cancelRun(t, p, ids[1])
+	expectQueuedBranch(t, started, "feature/a")
+	cancelRun(t, p, ids[0])
+	waitForRunTerminalStatus(t, d, ids[0])
+}
+
+// Cancelling an answered run that waits for a slot ends it without starting
+// work and without using up a slot.
+func TestMaxConcurrentRuns_CancelAnsweredRunWaitingForSlot(t *testing.T) {
+	started := make(chan string, 4)
+	p, d := startTestDaemonWithMaxConcurrentRuns(t, 1, parkThenBlock{started}.steps)
+	ids := submitQueueBranches(t, p, d, "cancel-waiting", "feature/a", "feature/b", "feature/c")
+
+	waitForAllParked(t, d, ids...)
+	approveWhenParked(t, p, ids[0])
+	expectQueuedBranch(t, started, "feature/a")
+	approveWhenParked(t, p, ids[1])
+	expectNoQueuedBranch(t, started)
+	cancelRun(t, p, ids[1])
+	if got := waitForRunTerminalStatus(t, d, ids[1]).Status; got != types.RunCancelled {
+		t.Fatalf("waiting run status = %s, want cancelled", got)
+	}
+	approveWhenParked(t, p, ids[2])
+	cancelRun(t, p, ids[0])
+	expectQueuedBranch(t, started, "feature/c")
+	cancelRun(t, p, ids[2])
+	waitForRunTerminalStatus(t, d, ids[2])
+}
+
+// A run watching CI holds no slot, so an open PR cannot block the queue.
+func TestMaxConcurrentRuns_CIStepFreesSlot(t *testing.T) {
+	started := make(chan string, 4)
+	p, d := startTestDaemonWithMaxConcurrentRuns(t, 1, func() []pipeline.Step {
+		return []pipeline.Step{&notifyBlockStep{name: types.StepCI, started: started}}
+	})
+	ids := submitQueueBranches(t, p, d, "ci-frees", "feature/a", "feature/b")
+	expectQueuedBranch(t, started, "feature/a")
+	expectQueuedBranch(t, started, "feature/b")
+	for _, id := range ids {
+		cancelRun(t, p, id)
+		waitForRunTerminalStatus(t, d, id)
+	}
+}
+
+// A woken run goes before a run that has not started.
+func TestMaxConcurrentRuns_AnsweredRunGoesBeforeFreshRun(t *testing.T) {
+	p, d := newParkedRunEnv(t)
+	m := NewRunManager(d, p, nil)
+	content, err := os.ReadFile(p.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.ConfigFile(), append(content, []byte("max_concurrent_runs: 1\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.executors["working"] = &pipeline.Executor{}
+	m.executors["parked"] = &pipeline.Executor{}
+	m.slotless["parked"] = true
+	order := make(chan string, 2)
+	m.admitRun(m.reserveAdmission(), queuedRun{runID: "fresh", spawn: func() { order <- "fresh" }})
+	waiting := make(chan struct{})
+	go func() {
+		if err := m.acquireSlot(context.Background(), "parked", func() { close(waiting) }); err != nil {
+			t.Error(err)
+		}
+		order <- "parked"
+	}()
+	<-waiting
+	m.mu.Lock()
+	delete(m.executors, "working")
+	m.mu.Unlock()
+	m.pumpQueue()
+	if got := <-order; got != "parked" {
+		t.Fatalf("first run after the slot freed = %s, want the answered one", got)
+	}
+	m.mu.Lock()
+	fresh := m.executors["fresh"]
+	queued := len(m.runQueue)
+	m.mu.Unlock()
+	if fresh != nil || queued != 1 {
+		t.Fatalf("fresh run started beside the answered one (queued = %d)", queued)
+	}
+	m.releaseSlot("parked")
+	if got := <-order; got != "fresh" {
+		t.Fatalf("second run = %s, want fresh", got)
+	}
 }
 
 func insertParkedQueueTestRun(t *testing.T, p *paths.Paths, d *db.DB, repo *db.Repo, branch, head string) *db.Run {
@@ -700,9 +863,11 @@ func TestMaxConcurrentRuns_CancelRecoveredRunPreservesUnpublishedHead(t *testing
 			if len(plans) != 2 {
 				t.Fatalf("recoverable plans = %d, want two", len(plans))
 			}
+			// An admission still being set up keeps the recovered runs queued.
+			m.reserveAdmission()
 			m.resumeRecoveredRuns(plans)
 			if err := m.HandleRespond(run.ID, types.StepDocument, types.ActionApprove, nil); err == nil {
-				t.Fatal("second recovered run executed instead of queuing")
+				t.Fatal("queued recovered run accepted a response")
 			}
 			// Ensure closing the park must retain positive elapsed time, rather
 			// than only clearing its awaiting-agent marker.

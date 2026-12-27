@@ -145,6 +145,8 @@ type Executor struct {
 	ciWake                  func(runID string) <-chan struct{}
 	handoffPending          func(runID string) bool
 	gateClaimGuard          func() (release func(), ok bool)
+	releaseSlot             func(runID string)
+	acquireSlot             func(ctx context.Context, runID string, waiting func()) error
 }
 
 // SetOnPRMerged registers a best-effort hook invoked after a merged PR state
@@ -189,6 +191,32 @@ func (e *Executor) SetHandoffPending(fn func(runID string) bool) {
 // again later; when it allows, release is called once the gate is claimed.
 func (e *Executor) SetGateClaimGuard(fn func() (release func(), ok bool)) {
 	e.gateClaimGuard = fn
+}
+
+// SetExecutionSlot lets the daemon's run cap count only runs that are working.
+// The executor calls release when it parks at a gate or starts the CI step,
+// which mostly polls the forge, and acquire before every other step round.
+// Both are no-ops when the slot is already in that state. acquire blocks until
+// a slot is free or ctx ends, and calls waiting once if it has to block.
+func (e *Executor) SetExecutionSlot(release func(runID string), acquire func(ctx context.Context, runID string, waiting func()) error) {
+	e.releaseSlot = release
+	e.acquireSlot = acquire
+}
+
+// takeSlotForStep reports whether it had to wait for the slot.
+func (e *Executor) takeSlotForStep(ctx context.Context, runID string, step types.StepName, log func(string)) (waited bool, err error) {
+	if e.acquireSlot == nil {
+		return false, nil
+	}
+	if step == types.StepCI {
+		e.releaseSlot(runID)
+		return false, nil
+	}
+	err = e.acquireSlot(ctx, runID, func() {
+		waited = true
+		log("waiting for another run to finish or park (max_concurrent_runs)")
+	})
+	return waited, err
 }
 
 // SetForgeContext configures the immutable provider context used by every
@@ -1668,12 +1696,19 @@ func (e *Executor) executeStep(ctx context.Context, step Step, sr *db.StepResult
 	// Execute with possible fix loop
 rounds:
 	for {
+		waited, err := e.takeSlotForStep(ctx, run.ID, stepName, writeLog)
+		if waited {
+			phaseStart = time.Now()
+		}
 		if stepName == types.StepCI && e.ciMonitorLifecycle != nil {
 			e.ciMonitorLifecycle(run.ID, true)
 		}
 		reviewStartingHeadSHA := run.HeadSHA
 		sctx.ReviewStartingHeadSHA = reviewStartingHeadSHA
-		outcome, err := e.executeWithCrashRetry(step, sctx, &crashRetriesRemaining)
+		var outcome *StepOutcome
+		if err == nil {
+			outcome, err = e.executeWithCrashRetry(step, sctx, &crashRetriesRemaining)
+		}
 		if stepName == types.StepCI && e.ciMonitorLifecycle != nil {
 			e.ciMonitorLifecycle(run.ID, false)
 		}
@@ -2516,6 +2551,10 @@ func (e *Executor) waitForApprovalOrReconcile(ctx context.Context, step Step, sc
 		default:
 		}
 	}()
+
+	if e.releaseSlot != nil && sctx != nil && sctx.Run != nil {
+		e.releaseSlot(sctx.Run.ID)
+	}
 
 	_, reconciles := step.(ApprovalGateReconciler)
 	_, resumes := step.(ApprovalGateResumer)

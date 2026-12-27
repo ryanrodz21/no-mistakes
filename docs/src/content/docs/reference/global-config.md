@@ -749,7 +749,7 @@ Fix rounds, review-answer/coverage continuations, conflict resolution, custom ga
 
 ### max_concurrent_runs
 
-Opt-in cap on how many pipeline runs execute at once on this machine. When the cap is reached, newly submitted runs wait in the queue in submission order with their run row pending, and start as running runs finish, fail, or are cancelled, instead of all starting at once and competing for host memory and CPU.
+Opt-in cap on how many pipeline runs execute at once on this machine. When the cap is reached, newly submitted runs wait in the queue in submission order with their run row pending, and start as running runs finish, fail, are cancelled, or stop working, instead of all starting at once and competing for host memory and CPU.
 
 |         |                        |
 | ------- | ---------------------- |
@@ -757,7 +757,7 @@ Opt-in cap on how many pipeline runs execute at once on this machine. When the c
 | Range   | `0` or greater         |
 | Default | `0` (unlimited)        |
 
-`0` or unset means unlimited. An admitted run holds its slot until its executor finishes, fails, or is cancelled, including while parked at an approval gate. Recovered parked runs use the same cap and wait for a slot before resuming. Cancelling a queued run removes it from the queue without starting or resuming it.
+`0` or unset means unlimited. An admitted run holds a slot only while it works. It gives the slot back while it is parked at an approval gate and during the CI step, so a gate nobody answers never blocks the queue. Once answered, it takes the next free slot, ahead of runs that have not started, and its step log says so while it waits. A CI auto-fix runs without a slot, so it can overlap another run; the steps it sends the run back through wait for one. Recovered parked runs park again without holding a slot. Cancelling a queued run removes it from the queue without starting or resuming it.
 
 Fresh queued runs do not survive a daemon restart and must be resubmitted. Recovered parked runs waiting for a slot remain recoverable across a clean shutdown. If the global configuration cannot be read, the daemon keeps the last successfully loaded cap. It is global-only: repository config cannot set it.
 

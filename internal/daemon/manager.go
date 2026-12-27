@@ -72,7 +72,12 @@ type RunManager struct {
 	// runQueue holds submissions waiting for setup or an execution slot under
 	// the max_concurrent_runs cap, in submission order. Guarded by mu; see
 	// run_queue.go.
-	runQueue          []queuedRun
+	runQueue []queuedRun
+	// slotless holds the admitted runs that gave their slot back while parked
+	// or watching CI; slotWaiters are the ones ready to work again, in the
+	// order they woke. Guarded by mu.
+	slotless          map[string]bool
+	slotWaiters       []slotWaiter
 	nextAdmission     uint64
 	maxConcurrentRuns int
 	// keepAwakeEnabled is the global keep_awake setting, reloaded with the
@@ -146,6 +151,7 @@ func NewRunManager(database *db.DB, p *paths.Paths, stepFactory StepFactory) *Ru
 		handoffRequests: make(map[string]*handoffRequest),
 		ciMonitorActive: make(map[string]bool),
 		ciWakes:         make(map[string]chan struct{}),
+		slotless:        make(map[string]bool),
 		db:              database,
 		paths:           p,
 		steps:           stepFactory,
@@ -568,6 +574,7 @@ func (m *RunManager) resumeRecoveredRun(plan recoveredRunPlan) {
 	executor.SetCIWake(m.ciWake)
 	executor.SetHandoffPending(m.handoffPending)
 	executor.SetGateClaimGuard(m.gateClaimGuard)
+	executor.SetExecutionSlot(m.releaseSlot, m.acquireSlot)
 	executor.SetOnPRMerged(func(_ context.Context, runID string) {
 		m.wg.Add(1)
 		go func() {
@@ -607,6 +614,7 @@ func (m *RunManager) resumeRecoveredRun(plan recoveredRunPlan) {
 				}
 				m.mu.Lock()
 				delete(m.executors, plan.run.ID)
+				delete(m.slotless, plan.run.ID)
 				delete(m.cancels, plan.run.ID)
 				delete(m.dones, plan.run.ID)
 				m.resolveHandoffRequestLocked(plan.run.ID, errors.New("run ended before handoff"))
@@ -2332,6 +2340,7 @@ func (m *RunManager) startRunWithIntentSourceLocked(ctx context.Context, repo *d
 	executor.SetCIWake(m.ciWake)
 	executor.SetHandoffPending(m.handoffPending)
 	executor.SetGateClaimGuard(m.gateClaimGuard)
+	executor.SetExecutionSlot(m.releaseSlot, m.acquireSlot)
 	executor.SetForgeContext(forgeCtx)
 	executor.SetCommitIdentity(identity)
 	executor.SetSkippedSteps(skipSteps)
@@ -2401,6 +2410,7 @@ func (m *RunManager) startRunWithIntentSourceLocked(ctx context.Context, repo *d
 				// Remove tracking.
 				m.mu.Lock()
 				delete(m.executors, run.ID)
+				delete(m.slotless, run.ID)
 				delete(m.cancels, run.ID)
 				delete(m.dones, run.ID)
 				m.resolveHandoffRequestLocked(run.ID, errors.New("run ended before handoff"))

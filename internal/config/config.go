@@ -1794,7 +1794,8 @@ agent_crash_retries: 0
 
 # Optional cap on how many pipeline runs execute at once on this machine.
 # Past the cap, newly submitted runs wait in submission order (pending)
-# until a running run finishes, fails, or is cancelled. 0 means unlimited.
+# until a running run finishes, fails, is cancelled, parks at a gate, or
+# starts watching CI. 0 means unlimited.
 # max_concurrent_runs: 1
 
 # Optional cap for a turn that is still producing output or waiting on a live
