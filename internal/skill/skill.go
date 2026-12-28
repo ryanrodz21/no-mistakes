@@ -264,7 +264,7 @@ Run the pipeline and decide on its findings as they come up:
     - ` + "`--ignore <id1,id2>`" + ` (with ` + "`--action fix`" + `) declines the named findings.
       List each finding in the gate's ` + "`findings`" + ` table in ` + "`--findings`" + ` or
       ` + "`--ignore`" + ` unless a response in an earlier round of this step already
-      decided it.
+      decided it. An omission never counts as a decline.
       If you omit an undecided finding, the gate names its ID and refuses
       the response. You cannot use ` + "`--ignore`" + ` to decline a finding an earlier
       response chose to fix because a gate response cannot revert an applied fix.
@@ -277,6 +277,8 @@ Run the pipeline and decide on its findings as they come up:
      registered - the help line names that declaration when it applies), but
      the PR is not merged yet. **You are done driving the pipeline.** Tell the
      user the PR is ready and follow their review and merge instructions.
+     Do not wait for the merge. End your turn after reporting the outcome
+     unless the user's instructions call for more work.
      The PR link is in the ` + "`help`" + ` line. A generic empty forge
      check list without that declaration is not ready. no-mistakes keeps
      monitoring the PR in the background while the monitor is active; use
@@ -351,7 +353,7 @@ This preserves every prior gate-fix commit regardless of its configured subject.
 The CI step deliberately keeps watching the PR after checks pass, so
 ` + "`axi run`" + ` returns ` + "`checks-passed`" + ` the moment checks are green (or a trusted
 ` + "`no_ci: true`" + ` declaration covers a zero-check repository) rather than
-blocking on the merge. Never poll or re-run waiting for the merge yourself.
+blocking on the human merge. Never poll or re-run waiting for the merge yourself.
 That monitor is live by default; only the opt-in
 ` + "`ci.release_after_checks_pass`" + ` finishes the run at the verdict instead.
 Never treat "no CI checks reported" alone as green.
