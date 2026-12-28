@@ -92,7 +92,7 @@ func TestLoadGlobal_OperatorInstructionsAllowOnlyAdditiveGuidance(t *testing.T) 
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			if _, err := LoadGlobalFromBytes([]byte(source)); err == nil {
-				t.Fatalf("LoadGlobalFromBytes() accepted %q, want only review.path_instructions, document.instructions, and test.instructions", source)
+				t.Fatalf("LoadGlobalFromBytes() accepted %q, want only the settings an operator may add", source)
 			}
 		})
 	}
