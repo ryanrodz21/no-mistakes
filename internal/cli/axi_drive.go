@@ -1366,6 +1366,10 @@ func driveRunScoped(ctx context.Context, progress io.Writer, client *ipc.Client,
 			if !autoApprove {
 				return run, false, nil
 			}
+			if gate.Name == string(types.StepCI) && pipeline.HasCIStatusDecision(gate.FindingsJSON) {
+				fmt.Fprintln(progress, "ci: a matched commit status requires an explicit response. --yes leaves this gate open.")
+				return run, false, nil
+			}
 			if pipeline.HasReviewFixRoundLimit(gate.FindingsJSON) {
 				fmt.Fprintf(progress, "%s: total fix-round budget exhausted; --yes leaves the remaining findings awaiting an explicit response\n", gate.Name)
 				return run, false, nil

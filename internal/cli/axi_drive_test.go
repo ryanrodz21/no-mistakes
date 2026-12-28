@@ -415,6 +415,7 @@ func TestDriveRun_YesLeavesRefusalGatesAwaitingResponse(t *testing.T) {
 		want     string
 	}{
 		{types.StepCI, protectedPath, "1 awaiting", "package.lock"},
+		{types.StepCI, `{"findings":[{"id":"ci-status-decision","severity":"error","action":"ask-user","category":"ci-check","description":"Verify the deployment"}]}`, "1 awaiting", "Verify the deployment"},
 		{types.StepTest, unvalidatedWork, "2 awaiting", "fix_test.go"},
 		{types.StepReview, `{"findings":[{"id":"review-fix-rounds-exhausted","severity":"warning","action":"ask-user","description":"Review used 1/1 fix rounds"}]}`, "1 awaiting", "Review used 1/1 fix rounds"},
 	} {

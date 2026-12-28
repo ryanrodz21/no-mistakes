@@ -943,6 +943,10 @@ func (s *CIStep) Execute(sctx *pipeline.StepContext) (outcome *pipeline.StepOutc
 						botComments:         reviewBotComments(sctx, host, pr, checks),
 						greenBots:           reviewBotCommentsAlways(sctx),
 					})
+					if sctx.Config != nil && prStateKnown && state == scm.PRStateOpen && mergeabilityKnown &&
+						!readinessPending && observedHead != "" && observedHead == sctx.Run.HeadSHA {
+						applyCIStatusRules(&findings, checks, observedHead, sctx.Config.CI.AskUserStatuses)
+					}
 					if hold := humanHoldMessage(checks); hold != "" {
 						sctx.Log(hold)
 					}

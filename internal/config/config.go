@@ -401,6 +401,7 @@ func SplitForgeProfileKey(key string) (host, owner string) {
 // alongside the repository's trusted rules and can never replace or remove them.
 // ReviewAgents replaces the global review_agents entry for each role it names.
 type RepositoryOverride struct {
+	CI           RepositoryCIRaw            `yaml:"ci"`
 	Commit       GlobalCommitRaw            `yaml:"commit"`
 	PR           RepositoryPRRaw            `yaml:"pr"`
 	Commands     map[string]CommandOverride `yaml:"commands"`
@@ -408,6 +409,17 @@ type RepositoryOverride struct {
 	Document     DocumentRaw                `yaml:"document"`
 	Test         RepositoryTestRaw          `yaml:"test"`
 	ReviewAgents map[string]ReviewAgent     `yaml:"review_agents"`
+}
+
+// Separate from CIRaw so neither copy of the repository config can opt in.
+type RepositoryCIRaw struct {
+	AskUserStatuses []CIStatusRule `yaml:"ask_user_statuses"`
+}
+
+type CIStatusRule struct {
+	Check             string `yaml:"check"`
+	DescriptionPrefix string `yaml:"description_prefix"`
+	Instructions      string `yaml:"instructions"`
 }
 
 // RepositoryTestRaw is the test block a repository_overrides entry may set:
@@ -908,6 +920,7 @@ type CIRaw struct {
 
 // CI holds the resolved CI-step settings.
 type CI struct {
+	AskUserStatuses []CIStatusRule
 	// RequiredReviews names external reviewers whose completion gates readiness.
 	RequiredReviews []string
 	// RequiredReviewAppID pins the host-local CodeRabbit GitHub App identity (GHES only).
@@ -4449,6 +4462,9 @@ func merge(global *GlobalConfig, repo *RepoConfig, override *RepositoryOverride)
 	// Like test.instructions, the guidance describes one repository, so it is
 	// never taken from global config; repo is already trusted-only here.
 	ci.Instructions = strings.TrimSpace(repo.CI.Instructions)
+	if override != nil {
+		ci.AskUserStatuses = append([]CIStatusRule(nil), override.CI.AskUserStatuses...)
+	}
 
 	// The repo value is trusted-only (EffectiveRepoConfig sourced it from the
 	// default branch), so a maintainer's chosen integration shape and sign-off

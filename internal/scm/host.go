@@ -174,6 +174,8 @@ type Check struct {
 	ProviderID string `json:"provider_id,omitempty"`
 	Bucket     CheckBucket
 	Kind       CheckKind
+	// StatusDescription belongs to a commit status bound to the queried head.
+	StatusDescription string `json:"-"`
 	// State is the provider's own outcome string for the check (GitHub
 	// conclusions such as FAILURE, TIMED_OUT, CANCELLED). Buckets collapse
 	// several outcomes into one value, so callers that must tell an

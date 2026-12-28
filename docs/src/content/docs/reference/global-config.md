@@ -1556,6 +1556,24 @@ Changes apply to the next run, and to a run recovered after a daemon restart, wh
 
 Eval replay cases store no remote URL, so a replay does not apply a matching entry's review, documentation, or test guidance.
 
+#### Machine-local CI status decisions
+
+Use `repository_overrides.<remote>.ci.ask_user_statuses` when a recurring GitHub commit status needs a person to investigate. The list defaults to empty. Only this machine's global config can supply it.
+
+```yaml
+repository_overrides:
+  https://github.com/acme/widget.git:
+    ci:
+      ask_user_statuses:
+        - check: Deploy
+          description_prefix: 'Deployment was blocked'
+          instructions: Verify the reason in the linked deployment before deciding.
+```
+
+Each entry requires a literal status name, a nonblank description prefix and verification instructions of up to 2,048 bytes. Matching is case-sensitive and preserves spaces. The first matching entry wins. A check run with the same name cannot match.
+
+The [CI step](/no-mistakes/reference/pipeline-steps/#ci) uses the description from GitHub's check rollup for the exact commit the run delivered. A match only changes how a lone failure reaches the operator. The blocking `ask-user` finding shows the status, commit, available link and instructions without spending a repair round. The description alone cannot prove the cause. For example, before treating a blocked Vercel deployment as a team access issue, verify that the deployment's `seatBlock` reports `TEAM_ACCESS_REQUIRED`.
+
 #### Machine-local review agents
 
 A matching entry can choose the review loop's harnesses for that one repository, with the same roles and fields as the global [`review_agents`](#review_agents) block:

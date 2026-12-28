@@ -598,7 +598,7 @@ func (h *Host) getPRChecks(ctx context.Context, selector string) ([]scm.Check, e
 // carries its check suite's app slug: that is the structural identity the CI
 // step uses to tell a third-party review bot's check (scm.ReviewBots) from the
 // repository's own Actions jobs, without matching check names.
-const commitChecksQuery = `query($owner:String!,$name:String!,$oid:String!,$cursor:String){repository(owner:$owner,name:$name){object(expression:$oid){... on Commit{statusCheckRollup{contexts(first:100,after:$cursor){nodes{__typename ... on CheckRun{databaseId name status conclusion completedAt startedAt detailsUrl checkSuite{app{slug databaseId}}} ... on StatusContext{id context state targetUrl}} pageInfo{hasNextPage endCursor}}}}}}}`
+const commitChecksQuery = `query($owner:String!,$name:String!,$oid:String!,$cursor:String){repository(owner:$owner,name:$name){object(expression:$oid){... on Commit{oid statusCheckRollup{contexts(first:100,after:$cursor){nodes{__typename ... on CheckRun{databaseId name status conclusion completedAt startedAt detailsUrl checkSuite{app{slug databaseId}}} ... on StatusContext{id context state targetUrl description}} pageInfo{hasNextPage endCursor}}}}}}}`
 
 const reviewThreadsQuery = `query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved comments(first:100){` + reviewCommentsSelection + `}} pageInfo{hasNextPage endCursor}}}}}`
 
@@ -653,6 +653,7 @@ func (h *Host) getCommitChecks(ctx context.Context, headSHA string) ([]scm.Check
 			Data struct {
 				Repository *struct {
 					Object *struct {
+						OID    string `json:"oid"`
 						Rollup *struct {
 							Contexts struct {
 								Nodes []struct {
@@ -671,9 +672,10 @@ func (h *Host) getCommitChecks(ctx context.Context, headSHA string) ([]scm.Check
 											DatabaseID int64  `json:"databaseId"`
 										} `json:"app"`
 									} `json:"checkSuite"`
-									Context   string `json:"context"`
-									State     string `json:"state"`
-									TargetURL string `json:"targetUrl"`
+									Description string `json:"description"`
+									Context     string `json:"context"`
+									State       string `json:"state"`
+									TargetURL   string `json:"targetUrl"`
 								} `json:"nodes"`
 								PageInfo struct {
 									HasNextPage bool   `json:"hasNextPage"`
@@ -728,6 +730,11 @@ func (h *Host) getCommitChecks(ctx context.Context, headSHA string) ([]scm.Check
 			case "StatusContext":
 				check.Kind = scm.CheckKindStatus
 				check.Name = strings.TrimSpace(node.Context)
+				// Normalized names suffice for display. A machine rule needs
+				// the literal context and proof of the returned commit.
+				if check.Name == node.Context && response.Data.Repository.Object.OID == headSHA {
+					check.StatusDescription = node.Description
+				}
 				if node.ID != "" {
 					check.ProviderID = "github-status:" + node.ID
 				}

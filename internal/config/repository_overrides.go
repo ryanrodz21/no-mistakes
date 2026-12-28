@@ -17,6 +17,12 @@ func normalizeRepositoryOverrides(raw RepositoryOverrides) (RepositoryOverrides,
 		if _, exists := overrides[key]; exists {
 			return nil, fmt.Errorf("invalid repository_overrides: duplicate remote after normalization")
 		}
+		for i, rule := range override.CI.AskUserStatuses {
+			if strings.TrimSpace(rule.Check) == "" || strings.TrimSpace(rule.DescriptionPrefix) == "" ||
+				strings.TrimSpace(rule.Instructions) == "" || len(rule.Instructions) > 2048 {
+				return nil, fmt.Errorf("invalid repository_overrides.%s.ci.ask_user_statuses[%d]: check, description_prefix and instructions are required (instructions up to 2048 bytes)", key, i)
+			}
+		}
 		if err := validateCommandOverrides(override.Commands); err != nil {
 			return nil, fmt.Errorf("invalid repository_overrides.%s.commands: %w", key, err)
 		}

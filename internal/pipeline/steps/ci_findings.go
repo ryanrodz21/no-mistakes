@@ -176,6 +176,32 @@ func ciObservationFindings(issues ciIssues) Findings {
 	return Findings{Summary: strings.Join(parts, "; "), Items: items}
 }
 
+// Apply the machine policy after classification so a second problem (including
+// a conflict or a review comment) keeps the whole original repair selection.
+func applyCIStatusRules(findings *Findings, checks []scm.Check, head string, rules []config.CIStatusRule) {
+	if len(rules) == 0 || len(findings.Items) != 1 {
+		return
+	}
+	item := &findings.Items[0]
+	if item.Category != types.FindingCategoryCICheck || item.Action != types.ActionAutoFix || item.CheckID == "" {
+		return
+	}
+	for _, check := range checks {
+		if !check.Failing() || check.Kind != scm.CheckKindStatus || check.ProviderID != item.CheckID || check.StatusDescription == "" {
+			continue
+		}
+		for _, rule := range rules {
+			if rule.Check == check.Name && rule.DescriptionPrefix != "" && strings.HasPrefix(check.StatusDescription, rule.DescriptionPrefix) {
+				item.ID = pipeline.CIStatusDecisionID
+				item.Action = types.ActionAskUser
+				item.Description += fmt.Sprintf(" - status at %s: %q. %s", head, check.StatusDescription, rule.Instructions)
+				findings.Summary = fmt.Sprintf("Failing CI status %s needs a decision", check.Name)
+				return
+			}
+		}
+	}
+}
+
 // ciObservationOutcome is the step outcome for a settled observation. A
 // blocking severity parks the step unless the executor auto-fixes first;
 // AutoFixable is what lets the executor's auto_fix.ci loop pick up the
