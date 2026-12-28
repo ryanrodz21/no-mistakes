@@ -129,17 +129,24 @@ func TestTestStep_LiveBudgetTimeCutNeverReadsAsGo(t *testing.T) {
 		return json.RawMessage(fmt.Sprintf(`{"findings":[],"summary":"","tested":["ok"],"testing_summary":"ok","artifacts":[],"scenarios":[{"name":"a","result":%q,"live":%t,"evidence":%q,"reason":""},{"name":"b","result":"untested","live":false,"evidence":"","reason":%q}],"verdict":%q}`, result, live, evidence, reason, verdict))
 	}
 	noSurface := json.RawMessage(`{"findings":[],"summary":"","tested":["ok"],"testing_summary":"ok","artifacts":[],"scenarios":[{"name":"b","result":"untested","live":false,"evidence":"","reason":"Out of time: grading"}],"verdict":"no-surface"}`)
+	onlyPass := json.RawMessage(`{"findings":[],"summary":"","tested":["ok"],"testing_summary":"ok","artifacts":[],"scenarios":[{"name":"a","result":"pass","live":true,"evidence":"shot.png","reason":""}],"verdict":"go"}`)
+	rejectedCut := json.RawMessage(`{"findings":[],"summary":"","tested":["ok"],"artifacts":[],"scenarios":[{"name":"a","result":"pass","live":true,"evidence":"shot.png","reason":""},{"name":"b","result":"untested","live":false,"evidence":"","reason":"Out of time: grading"}],"verdict":"inconclusive"}`)
+	timedExam := json.RawMessage(`{"findings":[],"summary":"","tested":["ok"],"testing_summary":"ok","artifacts":[],"scenarios":[{"name":"Out of time: the exam hands itself in","result":"pass","live":true,"evidence":"shot.png","reason":"the student ran out of time and saw the result"}],"verdict":"go"}`)
 	for name, tc := range map[string]struct {
 		bounded bool
 		outputs []json.RawMessage
 		want    string
 	}{
-		"time cut":                  {true, []json.RawMessage{payload("go", "pass", "Out of time: grading was not reached", true)}, types.TestVerdictInconclusive},
-		"time cut on no-surface":    {true, []json.RawMessage{noSurface}, types.TestVerdictInconclusive},
-		"time cut beside a failure": {true, []json.RawMessage{payload("no-go", "fail", "Out of time: grading", true)}, types.TestVerdictNoGo},
-		"time cut in a correction":  {true, []json.RawMessage{json.RawMessage(`{"findings":[],"summary":""}`), payload("go", "pass", "out of time: grading", true)}, types.TestVerdictInconclusive},
-		"runbook exemption":         {true, []json.RawMessage{payload("go", "pass", "The runbook says a server refactor drives nothing", true)}, types.TestVerdictGo},
-		"no budget set":             {false, []json.RawMessage{payload("go", "pass", "Out of time: grading", true)}, types.TestVerdictGo},
+		"time cut":                   {true, []json.RawMessage{payload("go", "pass", "Out of time: grading was not reached", true)}, types.TestVerdictInconclusive},
+		"time cut on no-surface":     {true, []json.RawMessage{noSurface}, types.TestVerdictInconclusive},
+		"time cut beside a failure":  {true, []json.RawMessage{payload("no-go", "fail", "Out of time: grading", true)}, types.TestVerdictNoGo},
+		"time cut in a correction":   {true, []json.RawMessage{json.RawMessage(`{"findings":[],"summary":""}`), payload("go", "pass", "out of time: grading", true)}, types.TestVerdictInconclusive},
+		"correction drops the cut":   {true, []json.RawMessage{rejectedCut, onlyPass}, types.TestVerdictInconclusive},
+		"second correction drops it": {true, []json.RawMessage{rejectedCut, json.RawMessage(`{}`), onlyPass}, types.TestVerdictInconclusive},
+		"unreadable payload":         {true, []json.RawMessage{json.RawMessage(`{"scenarios":[{"reason": "Out of time: grading"`), onlyPass}, types.TestVerdictInconclusive},
+		"time only in a name":        {true, []json.RawMessage{timedExam}, types.TestVerdictGo},
+		"runbook exemption":          {true, []json.RawMessage{payload("go", "pass", "The runbook says a server refactor drives nothing", true)}, types.TestVerdictGo},
+		"no budget set":              {false, []json.RawMessage{payload("go", "pass", "Out of time: grading", true)}, types.TestVerdictGo},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -164,6 +171,9 @@ func TestTestStep_LiveBudgetTimeCutNeverReadsAsGo(t *testing.T) {
 			var findings Findings
 			if err := json.Unmarshal([]byte(outcome.Findings), &findings); err != nil {
 				t.Fatal(err)
+			}
+			if calls != len(tc.outputs) {
+				t.Fatalf("agent turns = %d, want %d", calls, len(tc.outputs))
 			}
 			if findings.Verdict != tc.want || outcome.NeedsApproval != (tc.want != types.TestVerdictGo) {
 				t.Fatalf("verdict = %q, parks = %t, want %q", findings.Verdict, outcome.NeedsApproval, tc.want)
