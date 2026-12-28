@@ -1,14 +1,15 @@
 ---
 name: no-mistakes
-description: Validate your code changes through the no-mistakes pipeline - automated code review, tests, lint, docs, push, PR, and CI - before they reach the configured push target. Use when the user asks to run no-mistakes, gate or ship or validate their changes, push safely, asks you to do a task and then validate it, or invokes /no-mistakes.
+description: Validate your code changes with the no-mistakes pipeline, from automated code review, tests, lint, and docs through publication to the configured push target and CI on the PR. Use when the user asks to run no-mistakes, gate or ship or validate their changes, push safely, asks you to do a task and then validate it, or invokes /no-mistakes.
 user-invocable: true
 ---
 
 # no-mistakes
 
-`no-mistakes` is a local gate that validates your code changes through a pipeline
-(intent, rebase, review, test, document, lint, push, PR, CI) before they reach
-the configured push target. You drive it through the `no-mistakes axi` command family, which prints
+`no-mistakes` is a local gate that validates your code changes through
+publication to the configured push target and CI on the PR. The pipeline steps
+are intent, rebase, review, test, document, lint, push, PR, and CI.
+You drive it through the `no-mistakes axi` command family, which prints
 machine-readable [TOON](https://toonformat.dev) to stdout and progress to stderr.
 
 
@@ -230,15 +231,16 @@ Run the pipeline and decide on its findings as they come up:
    Missing or invalid provenance keeps Review gated. Source changes during the turn also keep it gated.
    It never approves incomplete coverage, runs a code fixer, or answers a question.
    It refuses outstanding findings, finding overrides, and `--yes`.
-   With `--action fix`, declines are explicit: every finding the gate shows
-   must be listed in `--findings` or `--ignore`, and a response that
-   leaves one out is refused with the missing ids named while the gate stays
-   parked. A finding an earlier round of this step already decided may be
-   omitted to keep that decision - omitting it does **not** decline it - and a
-   finding that round chose to fix cannot be declined by a later response at
-   all: reverting an applied fix is out of scope for a gate response, so list
-   it in `--findings` to fix it again or leave it out to keep it. Every
-   successful `fix` response echoes what it recorded in a `recorded:` object
+   With `--action fix`, list each finding the gate shows in `--findings` or
+   `--ignore` unless a response in an earlier round of this step already
+   decided it.
+   If you omit an undecided finding, the gate refuses the response, names
+   the missing IDs, and stays parked. Omitting a decided finding keeps the
+   earlier decision and does **not** decline it. You cannot decline a finding
+   an earlier response chose to fix. A gate response cannot revert an
+   applied fix, so list the finding in `--findings` to fix it again or leave
+   it out to keep it.
+   Every successful `fix` response echoes what it recorded in a `recorded:` object
    (`fixed`, `ignored`, `kept`), so read it to confirm the decision
    you actually made.
    While a run is active, never fix findings by editing the code yourself -
@@ -269,11 +271,12 @@ Run the pipeline and decide on its findings as they come up:
       as a JSON finding object. Use it for a problem you noticed that is not in
       the gate's own `findings` table.
     - `--ignore <id1,id2>` (with `--action fix`) declines the named findings.
-      Every finding in the gate's `findings` table must appear in
-      `--findings` or `--ignore`; anything left out is refused, naming the
-      ids, so an omission can never be recorded as a decline. A finding an
-      earlier round of this step already chose to fix cannot be listed here:
-      reverting an applied fix is out of scope for a gate response.
+      List each finding in the gate's `findings` table in `--findings` or
+      `--ignore` unless a response in an earlier round of this step already
+      decided it. An omission never counts as a decline.
+      If you omit an undecided finding, the gate names its ID and refuses
+      the response. You cannot use `--ignore` to decline a finding an earlier
+      response chose to fix because a gate response cannot revert an applied fix.
     - `--step <name>` responds to a specific step instead of the one currently
       awaiting approval. You rarely need this; omit it to answer the active gate.
 3. Repeat step 2 until the output has an `outcome:` instead of a `gate:`. The
@@ -281,9 +284,11 @@ Run the pipeline and decide on its findings as they come up:
    - `checks-passed` - the change is validated and CI is green (or the
      trusted default-branch config declares `no_ci: true` and no checks are
      registered - the help line names that declaration when it applies), but
-     the PR is not merged yet. **You are done driving the pipeline.** Do not
-     wait for the merge: tell the user the PR is ready and ask them to review
-     and merge it (the PR link is in the `help` line). A generic empty forge
+     the PR is not merged yet. **You are done driving the pipeline.** Tell the
+     user the PR is ready and follow their review and merge instructions.
+     Do not wait for the merge. End your turn after reporting the outcome
+     unless the user's instructions call for more work.
+     The PR link is in the `help` line. A generic empty forge
      check list without that declaration is not ready. no-mistakes keeps
      monitoring the PR in the background while the monitor is active; use
      `no-mistakes axi handoff` to end green monitoring after handing
