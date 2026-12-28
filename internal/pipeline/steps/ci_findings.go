@@ -474,8 +474,8 @@ func readReviewBotComments(sctx *pipeline.StepContext, host scm.Host, pr *scm.PR
 // always when one completed green or has not registered yet, and the host
 // can supply them. It is best effort: an unreadable comment list leaves the
 // bot's check finding without its comments rather than failing the
-// observation.
-func reviewBotComments(sctx *pipeline.StepContext, host scm.Host, pr *scm.PR, checks []scm.Check) []scm.ReviewComment {
+// observation, and read is false.
+func reviewBotComments(sctx *pipeline.StepContext, host scm.Host, pr *scm.PR, checks []scm.Check) (comments []scm.ReviewComment, read bool) {
 	bots := scm.ReviewBotsFor(requiredReviews(sctx))
 	wanted := reviewBotCommentsAlways(sctx) && len(greenReviewBotChecks(bots, checks)) > 0
 	for _, check := range checks {
@@ -485,14 +485,14 @@ func reviewBotComments(sctx *pipeline.StepContext, host scm.Host, pr *scm.PR, ch
 		}
 	}
 	if !wanted {
-		return nil
+		return nil, true
 	}
 	comments, err := readReviewBotComments(sctx, host, pr)
 	if err != nil {
 		sctx.Log(fmt.Sprintf("warning: could not read review bot comments: %v", err))
-		return nil
+		return nil, false
 	}
-	return comments
+	return comments, true
 }
 
 // greenReviewBotFindings is the observation for an all-green head under

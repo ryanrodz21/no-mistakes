@@ -932,6 +932,7 @@ func (s *CIStep) Execute(sctx *pipeline.StepContext) (outcome *pipeline.StepOutc
 					s.lastFixedCompletedAt = nil
 					sctx.DeferredFindings = ""
 					s.observedCompletedAt = terminalFailureCompletionTimes(checks)
+					botComments, botCommentsRead := reviewBotComments(sctx, host, pr, checks)
 					findings := ciObservationFindings(ciIssues{
 						provider:            host.Provider(),
 						requiredReviews:     requiredReviews(sctx),
@@ -940,11 +941,14 @@ func (s *CIStep) Execute(sctx *pipeline.StepContext) (outcome *pipeline.StepOutc
 						unresolvedCancelled: unresolvedCancelled,
 						mergeConflict:       mergeConflict,
 						reruns:              s.transientReruns.used,
-						botComments:         reviewBotComments(sctx, host, pr, checks),
+						botComments:         botComments,
 						greenBots:           reviewBotCommentsAlways(sctx),
 					})
+					// The rules need a lone failure, so an outstanding rerun the
+					// rollup omits, or comments that could not be read, keep the
+					// ordinary path.
 					if sctx.Config != nil && prStateKnown && state == scm.PRStateOpen && mergeabilityKnown &&
-						!readinessPending && observedHead != "" && observedHead == sctx.Run.HeadSHA {
+						!readinessPending && len(awaitingRerun) == 0 && botCommentsRead && observedHead != "" && observedHead == sctx.Run.HeadSHA {
 						applyCIStatusRules(&findings, checks, observedHead, sctx.Config.CI.AskUserStatuses)
 					}
 					if hold := humanHoldMessage(checks); hold != "" {

@@ -169,3 +169,53 @@ func TestCIStep_AskUserStatusLookupErrorKeepsPolling(t *testing.T) {
 		t.Fatalf("expected existing retry on rollup error, got %+v, %v", out, err)
 	}
 }
+
+// Under ci.review_bot_comments: always, comments that could not be read may
+// hold a second problem, so the status is not known to be the only one.
+func TestCIStep_AskUserStatusNeedsReadableReviewComments(t *testing.T) {
+	sctx, _, step := statusContext(t)
+	sctx.Config.CI.ReviewBotComments = config.CIReviewBotCommentsAlways
+	raw := statusRollup(sctx.Run.HeadSHA, blockedStatus)
+	sctx.Env = append(stepstest.FakeCIGHMergeable(t, "OPEN", raw, "MERGEABLE"), "FAKE_CLI_PR_HEAD_SHA="+sctx.Run.HeadSHA)
+	readable := sctx.Env
+	sctx.Env = append(readable[:len(readable):len(readable)], "FAKE_CLI_REVIEW_COMMENTS=not-json")
+	out, err := step.Execute(sctx)
+	if err != nil || !out.NeedsApproval || !out.AutoFixable || pipeline.HasCIStatusDecision(out.Findings) {
+		t.Fatalf("expected ordinary repair while comments are unreadable: %+v, %v", out, err)
+	}
+	sctx.Env = readable
+	out, err = step.Execute(sctx)
+	if err != nil || out.AutoFixable || !pipeline.HasCIStatusDecision(out.Findings) {
+		t.Fatalf("expected the decision once comments are readable: %+v, %v", out, err)
+	}
+}
+
+// GitHub can omit a re-run check from the rollup for a while. Its outcome is
+// still unknown, so a red status beside it is not a lone failure.
+func TestCIStep_AskUserStatusWaitsForAnOmittedRerun(t *testing.T) {
+	cancelled := `{"__typename":"CheckRun","databaseId":901,"name":"build","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://github.com/test/repo/actions/runs/900/job/901"}`
+	sctx, _, step := statusContext(t)
+	_, upstream, _, _ := setupCIRerunRepo(t)
+	sctx.Repo.UpstreamURL = upstream
+	sctx.Config.CI.RerunTransient = 1
+	polls := 0
+	step.SetWaitForNextPoll(func(context.Context, time.Duration) error {
+		polls++
+		if polls > 1 {
+			t.Fatal("unexpected third poll")
+		}
+		return nil
+	})
+	env, logFile := stepstest.FakeCIGHLoggedSequence(t, "OPEN", []string{
+		statusRollup(sctx.Run.HeadSHA, cancelled),
+		statusRollup(sctx.Run.HeadSHA, blockedStatus),
+	}, "MERGEABLE", "")
+	sctx.Env = append(env, "FAKE_CLI_PR_HEAD_SHA="+sctx.Run.HeadSHA)
+	out, err := step.Execute(sctx)
+	if got := strings.Count(ghLog(t, logFile), "run rerun"); got != 1 {
+		t.Fatalf("rerun requests = %d, want 1", got)
+	}
+	if err != nil || !out.NeedsApproval || !out.AutoFixable || pipeline.HasCIStatusDecision(out.Findings) {
+		t.Fatalf("expected ordinary repair beside an omitted rerun: %+v, %v", out, err)
+	}
+}
