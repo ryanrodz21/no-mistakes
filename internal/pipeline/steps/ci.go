@@ -73,6 +73,7 @@ type CIStep struct {
 	fixAgentCrashes      int
 	lastFixAgentCrash    string
 	transientReruns      checkRerunBudget // per-check rerun budget spent on provider-reported transient failures
+	rerunStateUnread     bool             // the persisted rerun budget could not be restored
 	pollIntervalOverride time.Duration    // if set, overrides computed poll interval (for testing)
 	waitForNextPoll      func(context.Context, time.Duration) error
 	now                  func() time.Time
@@ -932,6 +933,7 @@ func (s *CIStep) Execute(sctx *pipeline.StepContext) (outcome *pipeline.StepOutc
 					s.lastFixedCompletedAt = nil
 					sctx.DeferredFindings = ""
 					s.observedCompletedAt = terminalFailureCompletionTimes(checks)
+					botComments, botCommentsRead := reviewBotComments(sctx, host, pr, checks)
 					findings := ciObservationFindings(ciIssues{
 						provider:            host.Provider(),
 						requiredReviews:     requiredReviews(sctx),
@@ -940,9 +942,16 @@ func (s *CIStep) Execute(sctx *pipeline.StepContext) (outcome *pipeline.StepOutc
 						unresolvedCancelled: unresolvedCancelled,
 						mergeConflict:       mergeConflict,
 						reruns:              s.transientReruns.used,
-						botComments:         reviewBotComments(sctx, host, pr, checks),
+						botComments:         botComments,
 						greenBots:           reviewBotCommentsAlways(sctx),
 					})
+					// The rules need proof of a lone failure. A rerun can hide
+					// behind a same-named check or drop out of the rollup, so
+					// any rerun, or anything unread, keeps the ordinary path.
+					if sctx.Config != nil && prStateKnown && state == scm.PRStateOpen && mergeabilityKnown &&
+						!readinessPending && s.neverRerun() && botCommentsRead && observedHead != "" && observedHead == sctx.Run.HeadSHA {
+						applyCIStatusRules(&findings, checks, observedHead, sctx.Config.CI.AskUserStatuses)
+					}
 					if hold := humanHoldMessage(checks); hold != "" {
 						sctx.Log(hold)
 					}

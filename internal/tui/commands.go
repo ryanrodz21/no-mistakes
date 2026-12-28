@@ -126,6 +126,9 @@ func (m Model) maybeAutoApproveCmd() tea.Cmd {
 	if step == nil || m.yoloApproved[step.StepName] {
 		return nil
 	}
+	if step.StepName == types.StepCI && pipeline.HasCIStatusDecision(m.stepFindings[step.StepName]) {
+		return nil
+	}
 	if pipeline.HasReviewFixRoundLimit(m.stepFindings[step.StepName]) {
 		return nil
 	}

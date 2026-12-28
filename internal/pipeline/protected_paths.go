@@ -18,10 +18,17 @@ const protectedPathFindingID = "protected-path-refusal"
 // unreadable.
 const ReviewQuestionsUnreadableFindingID = "review-questions-unreadable"
 
+const CIStatusDecisionID = "ci-status-decision"
+
+// Automatic clients would otherwise request a fix or approve a second park.
+func HasCIStatusDecision(findingsJSON string) bool {
+	return hasFindingID(findingsJSON, CIStatusDecisionID)
+}
+
 // IsReservedFindingID reports whether an ID carries pipeline-owned semantics.
 func IsReservedFindingID(id string) bool {
 	switch id {
-	case protectedPathFindingID, types.FindingIDTestAgentTimeout, types.FindingIDTestAgentUnvalidatedWork, ReviewQuestionsUnreadableFindingID, types.FindingIDReviewFixRoundsExhausted:
+	case protectedPathFindingID, CIStatusDecisionID, types.FindingIDTestAgentTimeout, types.FindingIDTestAgentUnvalidatedWork, ReviewQuestionsUnreadableFindingID, types.FindingIDReviewFixRoundsExhausted:
 		return true
 	default:
 		return false
