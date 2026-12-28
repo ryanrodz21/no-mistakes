@@ -3,6 +3,7 @@ package steps
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -144,6 +145,10 @@ func TestTestStep_LiveBudgetTimeCutNeverReadsAsGo(t *testing.T) {
 		"correction drops the cut":   {true, []json.RawMessage{rejectedCut, onlyPass}, types.TestVerdictInconclusive},
 		"second correction drops it": {true, []json.RawMessage{rejectedCut, json.RawMessage(`{}`), onlyPass}, types.TestVerdictInconclusive},
 		"unreadable payload":         {true, []json.RawMessage{json.RawMessage(`{"scenarios":[{"reason": "Out of time: grading"`), onlyPass}, types.TestVerdictInconclusive},
+		"escaped marker":             {true, []json.RawMessage{json.RawMessage(strings.Replace(string(payload("go", "pass", "Out of time: grading", true)), "Out of", `Out\u0020of`, 1))}, types.TestVerdictInconclusive},
+		"adapter rejects the report": {true, []json.RawMessage{nil, onlyPass}, types.TestVerdictInconclusive},
+		"adapter rejects, no budget": {false, []json.RawMessage{nil, onlyPass}, types.TestVerdictGo},
+		"readable report corrected":  {true, []json.RawMessage{json.RawMessage(`{"scenarios":[{"name":"a","result":"pass","live":true,"evidence":"shot.png","reason":""}],"verdict":"go"}`), onlyPass}, types.TestVerdictGo},
 		"time only in a name":        {true, []json.RawMessage{timedExam}, types.TestVerdictGo},
 		"runbook exemption":          {true, []json.RawMessage{payload("go", "pass", "The runbook says a server refactor drives nothing", true)}, types.TestVerdictGo},
 		"no budget set":              {false, []json.RawMessage{payload("go", "pass", "Out of time: grading", true)}, types.TestVerdictGo},
@@ -156,6 +161,9 @@ func TestTestStep_LiveBudgetTimeCutNeverReadsAsGo(t *testing.T) {
 				name: "test",
 				runFn: func(context.Context, agent.RunOpts) (*agent.Result, error) {
 					calls++
+					if tc.outputs[calls-1] == nil {
+						return nil, agent.RejectStructuredOutput(errors.New("text output is not valid findings"))
+					}
 					return &agent.Result{Output: tc.outputs[calls-1]}, nil
 				},
 			}

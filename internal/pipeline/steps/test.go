@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -435,18 +434,28 @@ func liveScopeFor(sctx *pipeline.StepContext, now time.Time) liveScope {
 	}
 }
 
-// timeCutReason finds a scenario the bounded contract's clock ended (see
-// liveScopeFor) by how its reason opens. It reads raw text because a rejected
-// payload may not decode, and may be quoted inside the rejection error.
-var timeCutReason = regexp.MustCompile(`(?i)reason\\*"\s*:\s*[\s\\"'*_]*out of time\b`)
-
-// liveTimeCut reports whether an evidence or correction turn under a bounded
-// contract said that time ran out.
-func liveTimeCut(sctx *pipeline.StepContext, result *agent.Result, err error) bool {
+// liveTimeCut reports whether a turn under a bounded contract said that time ran
+// out, by how a scenario's reason opens (see liveScopeFor). A report that cannot
+// be read counts too: an adapter rejection carries no payload, so nothing shows
+// that time did not run out, and no correction can establish it afterwards.
+func liveTimeCut(sctx *pipeline.StepContext, result *agent.Result) bool {
 	if _, deadline := liveBudget(sctx); deadline <= 0 {
 		return false
 	}
-	return (result != nil && timeCutReason.Match(result.Output)) || (err != nil && timeCutReason.MatchString(err.Error()))
+	var report struct {
+		Scenarios []struct {
+			Reason string `json:"reason"`
+		} `json:"scenarios"`
+	}
+	if result == nil || json.Unmarshal(result.Output, &report) != nil {
+		return true
+	}
+	for _, scenario := range report.Scenarios {
+		if strings.HasPrefix(strings.ToLower(strings.TrimLeft(scenario.Reason, " \t\r\n\"'*_")), "out of time") {
+			return true
+		}
+	}
+	return false
 }
 
 // withTimeCutVerdict holds the bounded contract in code: a scenario cut for
@@ -456,9 +465,9 @@ func withTimeCutVerdict(sctx *pipeline.StepContext, findings Findings) Findings 
 	if findings.Verdict != types.TestVerdictGo && findings.Verdict != types.TestVerdictNoSurface {
 		return findings
 	}
-	sctx.Log(fmt.Sprintf("live validation ran out of time; recording the verdict as %s, not %s", types.TestVerdictInconclusive, findings.Verdict))
+	sctx.Log(fmt.Sprintf("live validation ran out of time or an earlier report could not be read; recording the verdict as %s, not %s", types.TestVerdictInconclusive, findings.Verdict))
 	findings.Verdict = types.TestVerdictInconclusive
-	findings.TestingSummary = strings.TrimSpace(findings.TestingSummary + "\nLive validation ran out of time before every scenario was driven.")
+	findings.TestingSummary = strings.TrimSpace(findings.TestingSummary + "\nLive validation is incomplete: time ran out, or an earlier report could not be read.")
 	return findings
 }
 
@@ -520,7 +529,7 @@ func runTestAnalyzer(sctx *pipeline.StepContext, prompt string) (Findings, error
 			return Findings{}, runErr
 		}
 
-		timeCut = timeCut || liveTimeCut(sctx, result, runErr)
+		timeCut = timeCut || liveTimeCut(sctx, result)
 
 		var valErr error
 		if runErr != nil {
