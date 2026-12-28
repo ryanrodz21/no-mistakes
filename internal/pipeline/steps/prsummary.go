@@ -88,6 +88,9 @@ type pipelineAttestationStep struct {
 	// a failing configured commands.test. Omitted for every other step, ordinary
 	// Test completions, and attestations that predate the field.
 	OverrideReason string `json:"override_reason,omitempty"`
+	// RecordedReviewHeadSHA is the commit an outside reviewer approved when
+	// Review completed from that record and no review agent ran.
+	RecordedReviewHeadSHA string `json:"recorded_review_head_sha,omitempty"`
 }
 
 // pipelineAttestationLiveValidation reports the run's verdict and how much of
@@ -180,6 +183,13 @@ func buildPipelineSummaryFor(steps []*db.StepResult, rounds map[string][]*db.Ste
 	var b strings.Builder
 	b.WriteString("## Pipeline\n\n")
 	b.WriteString(noMistakesPRSignature)
+	// In the introduction, because every appendix mode and size limit keeps it.
+	for _, sr := range steps {
+		if recorded := recordedReviewOf(sr); recorded != nil {
+			b.WriteString(neutralizeAttestationMarkers(provider, fmt.Sprintf(" **Reviewed outside this run** by %s at `%s`; no review agent ran here.",
+				escapePRText(recorded.Reviewer, flavor), recorded.HeadSHA)))
+		}
+	}
 	b.WriteString("\n\n")
 	if flavor == prBodyHTML {
 		b.WriteString(buildPipelineAttestationWithPolicy(steps, rounds, headSHA, policy))
@@ -228,6 +238,9 @@ func newPipelineAttestation(steps []*db.StepResult, rounds map[string][]*db.Step
 		item := pipelineAttestationStep{
 			Step:   sr.StepName,
 			Status: sr.Status,
+		}
+		if recorded := recordedReviewOf(sr); recorded != nil {
+			item.RecordedReviewHeadSHA = recorded.HeadSHA
 		}
 		if sr.StepName == types.StepTest && sr.OverrideReason != nil {
 			// Free text: JSON would write a control byte as \u00XX, which the
@@ -1291,7 +1304,7 @@ func buildStepEntry(sr *db.StepResult, rounds []*db.StepRound, flavor prBodyFlav
 		return buildDetail(fmt.Sprintf("⚠️ **%s** - findings unavailable", name))
 	}
 
-	if sr.StepName == types.StepReview && isRecordedReview(finalFindings) {
+	if recordedReviewOf(sr) != nil {
 		return buildDetail(fmt.Sprintf("☑️ **%s** - done outside this run", name))
 	}
 

@@ -67,3 +67,27 @@ func (d *DB) GetPreviousRunReviewRounds(repoID, branch, excludeRunID string) (*P
 	}
 	return &PreviousReviewRounds{RunID: runID, Rounds: rounds}, nil
 }
+
+// LastReviewUnfinished reports whether the most recent other run on branch that
+// recorded a review round ended without completing its Review step. Runs that
+// stopped before their first round say nothing and are passed over.
+func (d *DB) LastReviewUnfinished(repoID, branch, excludeRunID string) (bool, error) {
+	var status string
+	err := d.sql.QueryRow(
+		`SELECT res.status
+		   FROM step_results res
+		   JOIN runs r ON r.id = res.run_id
+		  WHERE r.repo_id = ? AND r.branch = ? AND r.id != ? AND res.step_name = ?
+		    AND EXISTS (SELECT 1 FROM step_rounds rd WHERE rd.step_result_id = COALESCE(res.carried_from, res.id))
+		  ORDER BY r.created_at DESC, r.id DESC
+		  LIMIT 1`,
+		repoID, branch, excludeRunID, string(types.StepReview),
+	).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the branch's last review: %w", err)
+	}
+	return types.StepStatus(status) != types.StepStatusCompleted, nil
+}

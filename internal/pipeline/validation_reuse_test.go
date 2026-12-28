@@ -18,14 +18,15 @@ import (
 // and names its diff base the way the real Review step does: the merge base
 // of HEAD with the integration branch.
 type reuseReviewStep struct {
-	calls int
+	calls    int
+	findings string
 }
 
 func (s *reuseReviewStep) Name() types.StepName { return types.StepReview }
 
 func (s *reuseReviewStep) Execute(sctx *StepContext) (*StepOutcome, error) {
 	s.calls++
-	return &StepOutcome{ReviewApprovedHeadSHA: sctx.Run.HeadSHA}, nil
+	return &StepOutcome{ReviewApprovedHeadSHA: sctx.Run.HeadSHA, Findings: s.findings}, nil
 }
 
 func (s *reuseReviewStep) ValidationBase(sctx *StepContext) (string, string, error) {
@@ -211,6 +212,19 @@ func TestValidationReuse_EmptyCommitCarriesTheValidatedRun(t *testing.T) {
 	}
 	if link, _ := f.database.GetValidationReuse(chained.ID); link == nil || link.SourceRunID != reused.ID {
 		t.Fatalf("chained reuse link = %+v, want source %s", link, reused.ID)
+	}
+}
+
+func TestValidationReuse_NeverMovesARecordedReviewToAnotherCommit(t *testing.T) {
+	f := newReuseFixture(t)
+	first := newReusePipeline()
+	first.review.findings = `{"findings":[],"recorded_review":{"reviewer":"outside","head_sha":"` + f.head() + `"}}`
+	f.run(reuseConfig("cfg"), first, "ship the feature")
+	execGit(t, f.workDir, "commit", "--allow-empty", "-m", "same tree, unreviewed commit")
+	second := newReusePipeline()
+	f.run(reuseConfig("cfg"), second, "ship the feature")
+	if second.review.calls != 1 {
+		t.Fatalf("Review ran %d times on a commit nobody approved, want 1", second.review.calls)
 	}
 }
 

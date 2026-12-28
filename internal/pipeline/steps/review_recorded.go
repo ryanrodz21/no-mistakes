@@ -9,9 +9,6 @@ import (
 	"github.com/kunchenguid/no-mistakes/internal/types"
 )
 
-// recordedReviewFindingID names the notice that Review ran outside the run.
-const recordedReviewFindingID = "recorded-review"
-
 // recordedReviewOutcome completes Review from a review recorded with
 // `axi record-review`, or returns nil when this step must review the change
 // itself. It covers the first look at the submitted commits only: a fix round,
@@ -40,8 +37,8 @@ func recordedReviewOutcome(sctx *pipeline.StepContext, baseSHA string) (*pipelin
 		notice += fmt.Sprintf(" The rebased head %s replays those commits unchanged.", sctx.Run.HeadSHA)
 	}
 	sctx.Log(notice)
-	findings, err := types.MarshalFindingsJSON(Findings{Summary: notice, Items: []Finding{{
-		ID: recordedReviewFindingID, Severity: types.FindingSeverityInfo, Action: types.ActionNoOp, Description: notice,
+	findings, err := types.MarshalFindingsJSON(Findings{Summary: notice, RecordedReview: &types.RecordedReview{Reviewer: record.Reviewer, HeadSHA: submitted}, Items: []Finding{{
+		Severity: types.FindingSeverityInfo, Action: types.ActionNoOp, Description: notice,
 	}}})
 	if err != nil {
 		return nil, fmt.Errorf("record outside review: %w", err)
@@ -49,26 +46,17 @@ func recordedReviewOutcome(sctx *pipeline.StepContext, baseSHA string) (*pipelin
 	return approvedReviewOutcome(sctx.Run.HeadSHA, &pipeline.StepOutcome{Findings: findings})
 }
 
-// previousReviewLeftFindings reports whether the branch's previous run ended
-// its Review on a blocking finding, or on one that cannot be read. Recording an
-// approval must not be a way around what this pipeline's reviewer found.
-func previousReviewLeftFindings(sctx *pipeline.StepContext) bool {
-	rounds := sctx.PreviousRunReviewRounds
-	if len(rounds) == 0 {
-		return false
+// recordedReviewOf returns the provenance of a Review step that completed from
+// a recorded review, or nil.
+func recordedReviewOf(sr *db.StepResult) *types.RecordedReview {
+	if sr == nil || sr.StepName != types.StepReview || sr.FindingsJSON == nil {
+		return nil
 	}
-	last := rounds[len(rounds)-1]
-	if last.FindingsJSON == nil {
-		return false
+	findings, err := types.ParseFindingsJSON(*sr.FindingsJSON)
+	if err != nil {
+		return nil
 	}
-	findings, err := types.ParseFindingsJSON(*last.FindingsJSON)
-	return err != nil || hasBlockingFindings(findings.Items)
-}
-
-// isRecordedReview reports whether findings are the notice that Review ran
-// outside the run.
-func isRecordedReview(findings *types.Findings) bool {
-	return findings != nil && len(findings.Items) == 1 && findings.Items[0].ID == recordedReviewFindingID
+	return findings.RecordedReview
 }
 
 // recordedReviewGap returns why record cannot be proven to cover every commit
@@ -77,11 +65,13 @@ func recordedReviewGap(sctx *pipeline.StepContext, record *db.RecordedReview, ba
 	if sctx.Run.VerificationPlan != nil {
 		return "this run carries a verification plan that review never saw"
 	}
-	if sctx.UncertifiedToSHA != "" {
-		return "the branch has pipeline-authored commits no review here certified"
+	// Read here, not from sctx: the prompt loaders leave a section out when a
+	// read fails or a feature is off, and neither proves there is nothing there.
+	if rng, err := sctx.DB.GetUncertifiedPipelineRange(sctx.Repo.ID, sctx.Run.Branch); err != nil || rng != nil {
+		return "the branch may have pipeline-authored commits no review here certified"
 	}
-	if previousReviewLeftFindings(sctx) {
-		return "the previous run's own review left blocking findings"
+	if unfinished, err := sctx.DB.LastReviewUnfinished(sctx.Repo.ID, sctx.Run.Branch, sctx.Run.ID); err != nil || unfinished {
+		return "the last review an earlier run made of this branch may have ended without an approval"
 	}
 	forkPoint, err := stepGitRun(sctx, "merge-base", record.HeadSHA, baseSHA)
 	if err != nil {

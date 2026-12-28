@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/kunchenguid/no-mistakes/internal/db"
 	"github.com/kunchenguid/no-mistakes/internal/git"
@@ -30,6 +31,9 @@ func newAxiRecordReviewCmd() *cobra.Command {
 				reviewer = strings.Join(strings.Fields(reviewer), " ")
 				if head == "" || base == "" || reviewer == "" {
 					return emitError(cmd, 2, "--head, --base and --reviewer are required")
+				}
+				if strings.ContainsFunc(reviewer, unicode.IsControl) {
+					return emitError(cmd, 2, "--reviewer must not contain control characters")
 				}
 				if len(reviewer) > maxReviewerBytes {
 					return emitError(cmd, 2, fmt.Sprintf("--reviewer must be at most %d bytes", maxReviewerBytes))

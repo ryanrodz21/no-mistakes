@@ -19,6 +19,7 @@ func TestAxiRecordReview(t *testing.T) {
 	for _, tc := range []struct{ name, head, base, reviewer, want string }{
 		{"missing reviewer", head, "base", "  ", "are required"},
 		{"long reviewer", head, "base", strings.Repeat("x", maxReviewerBytes+1), "at most"},
+		{"control characters", head, "base", "Out\x1b[31mside", "control characters"},
 		{"another commit", base, "base", "Outside", "not the current commit"},
 		{"abbreviated commit", head[:10], "base", "Outside", "not the current commit"},
 		{"nothing above the base", head, "feature", "Outside", "nothing above"},

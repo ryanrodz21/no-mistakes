@@ -26,9 +26,10 @@ metadata:
 **Recorded Outside Reviews (`internal/pipeline/steps/review_recorded.go`)**
 
 - `axi record-review` stores that a reviewer outside the pipeline approved one commit above one base. `ReviewStep.Execute` accepts it in place of its own first review turn only under the machine-only `repository_overrides.<remote>.review.accept_recorded`; `RepositoryReviewRaw` keeps that key out of the global block and both repository configs. The proof fails closed: anything unproven runs the ordinary review, and `pureReplayGap` is the only accepted head change.
-- Never let a recorded review read as a pipeline review: the notice finding names the reviewer and commit, and the PR body gives no risk level and no "passed".
+- The proof reads the uncertified range and the branch's last review from the DB itself, because the prompt loaders swallow read errors and one is off without `review.conversation`.
+- Never let a recorded review read as a pipeline review. `Findings.RecordedReview` is the provenance: only `recordedReviewOutcome` writes it, `parseReviewAnalyzerOutput` strips it from agent output, the Pipeline introduction and the attestation state it, and `proveReusableSource` refuses to carry it to another commit.
 - `axi record-review` is in `mutatesPipelineControl`, so a step's agent cannot approve its own work.
-- Regressions: `internal/pipeline/steps/review_recorded_test.go`, `TestAxiRecordReview`, `TestAcceptRecordedReviewOnlyFromMatchingMachineOverride`.
+- Regressions: `internal/pipeline/steps/review_recorded_test.go`, `TestValidationReuse_NeverMovesARecordedReviewToAnotherCommit`, `TestAxiRecordReview`, `TestAcceptRecordedReviewOnlyFromMatchingMachineOverride`.
 
 **Uncertified Review Provenance (`internal/pipeline/uncertified.go`)**
 

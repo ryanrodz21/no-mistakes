@@ -2,6 +2,7 @@ package steps
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/kunchenguid/no-mistakes/internal/config"
 	"github.com/kunchenguid/no-mistakes/internal/db"
 	"github.com/kunchenguid/no-mistakes/internal/pipeline"
+	"github.com/kunchenguid/no-mistakes/internal/scm"
 	"github.com/kunchenguid/no-mistakes/internal/types"
 	"github.com/kunchenguid/no-mistakes/internal/verificationplan"
 )
@@ -24,13 +26,29 @@ func recordedReviewFixture(t *testing.T) (sctx *pipeline.StepContext, base strin
 	calls = new(int)
 	ag := &mockAgent{name: "reviewer", runFn: func(context.Context, agent.RunOpts) (*agent.Result, error) {
 		*calls++
-		return &agent.Result{Output: []byte(`{"findings":[],"summary":"clean","risk_level":"low","risk_rationale":"small","risk_scope":"source-or-external","reviewed_paths":["feature.txt","feature2.txt","extra.txt"]}`)}, nil
+		return &agent.Result{Output: []byte(`{"findings":[],"summary":"clean","recorded_review":{"reviewer":"forged","head_sha":"x"},"risk_level":"low","risk_rationale":"small","risk_scope":"source-or-external","reviewed_paths":["feature.txt","feature2.txt","extra.txt"]}`)}, nil
 	}}
-	sctx = newTestContextWithDBRecords(t, ag, dir, base, head, config.Commands{})
+	sctx = newTestContext(t, ag, dir, base, head, config.Commands{})
+	database, err := db.Open(recordedReviewDBPath(sctx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	sctx.DB = database
+	if sctx.Repo, err = database.InsertRepo(dir, "https://github.com/test/repo", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if sctx.Run, err = database.InsertRun(sctx.Repo.ID, "refs/heads/feature", head, base); err != nil {
+		t.Fatal(err)
+	}
 	sctx.Config.Review.AcceptRecorded = true
 	sctx.Run.SubmittedHeadSHA = &head
 	recordReview(t, sctx, head, base)
 	return sctx, base, calls
+}
+
+func recordedReviewDBPath(sctx *pipeline.StepContext) string {
+	return filepath.Join(filepath.Dir(sctx.WorkDir), "recorded-review.db")
 }
 
 func recordReview(t *testing.T, sctx *pipeline.StepContext, head, base string) {
@@ -62,6 +80,38 @@ func moveBaseAndRebase(t *testing.T, sctx *pipeline.StepContext) {
 	sctx.Run.HeadSHA = gitCmd(t, dir, "rev-parse", "HEAD")
 }
 
+// previousReview adds a newer run on the branch whose Review recorded a round
+// and ended with status.
+func previousReview(t *testing.T, sctx *pipeline.StepContext, status types.StepStatus) {
+	t.Helper()
+	run, err := sctx.DB.InsertRun(sctx.Repo.ID, sctx.Run.Branch, sctx.Run.HeadSHA, sctx.Run.BaseSHA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step, err := sctx.DB.InsertStepResult(run.ID, types.StepReview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sctx.DB.InsertStepRound(step.ID, 1, "initial", nil, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := sctx.DB.UpdateStepStatus(step.ID, status); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func dropTable(t *testing.T, sctx *pipeline.StepContext, table string) {
+	t.Helper()
+	raw, err := sql.Open("sqlite", recordedReviewDBPath(sctx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err := raw.Exec("PRAGMA foreign_keys = OFF; DROP TABLE " + table); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRecordedReviewCompletesReviewWithoutAnAgent(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -70,9 +120,18 @@ func TestRecordedReviewCompletesReviewWithoutAnAgent(t *testing.T) {
 	}{
 		{name: "the exact commit", arrange: func(*testing.T, *pipeline.StepContext) {}},
 		{name: "replayed unchanged onto a moved base", arrange: moveBaseAndRebase, rebased: true},
-		{name: "the previous run was reviewed outside too", arrange: func(_ *testing.T, sctx *pipeline.StepContext) {
-			notice := `{"findings":[{"id":"recorded-review","severity":"info","action":"no-op","description":"x"}]}`
-			sctx.PreviousRunReviewRounds = []*db.StepRound{{FindingsJSON: &notice}}
+		{name: "the previous run was reviewed outside too", arrange: func(t *testing.T, sctx *pipeline.StepContext) {
+			previousReview(t, sctx, types.StepStatusCompleted)
+		}},
+		{name: "an earlier unfinished review, then a completed one", arrange: func(t *testing.T, sctx *pipeline.StepContext) {
+			previousReview(t, sctx, types.StepStatusAwaitingApproval)
+			previousReview(t, sctx, types.StepStatusCompleted)
+		}},
+		{name: "another branch's unfinished review", arrange: func(t *testing.T, sctx *pipeline.StepContext) {
+			branch := sctx.Run.Branch
+			sctx.Run.Branch = "refs/heads/other"
+			previousReview(t, sctx, types.StepStatusAwaitingApproval)
+			sctx.Run.Branch = branch
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -102,8 +161,6 @@ func TestRecordedReviewCompletesReviewWithoutAnAgent(t *testing.T) {
 }
 
 func TestRecordedReviewThatDoesNotCoverTheChangeIsIgnored(t *testing.T) {
-	blocking := `{"findings":[{"id":"f1","severity":"warning","action":"auto-fix","description":"bug"}]}`
-	unreadable := `{`
 	for _, tc := range []struct {
 		name    string
 		arrange func(t *testing.T, sctx *pipeline.StepContext, base string)
@@ -135,14 +192,29 @@ func TestRecordedReviewThatDoesNotCoverTheChangeIsIgnored(t *testing.T) {
 		{"a verification plan", func(_ *testing.T, sctx *pipeline.StepContext, _ string) {
 			sctx.Run.VerificationPlan = &verificationplan.Snapshot{}
 		}},
-		{"uncertified pipeline commits", func(_ *testing.T, sctx *pipeline.StepContext, base string) {
-			sctx.UncertifiedFromSHA, sctx.UncertifiedToSHA = base, sctx.Run.HeadSHA
+		{"uncertified pipeline commits", func(t *testing.T, sctx *pipeline.StepContext, base string) {
+			if err := sctx.DB.UpsertUncertifiedPipelineRange(sctx.Repo.ID, sctx.Run.Branch, base, sctx.Run.HeadSHA, sctx.Run.ID); err != nil {
+				t.Fatal(err)
+			}
 		}},
-		{"blocking findings left by the previous run", func(_ *testing.T, sctx *pipeline.StepContext, _ string) {
-			sctx.PreviousRunReviewRounds = []*db.StepRound{{FindingsJSON: &blocking}}
+		{"an earlier review that ended unapproved", func(t *testing.T, sctx *pipeline.StepContext, _ string) {
+			previousReview(t, sctx, types.StepStatusFailed)
 		}},
-		{"unreadable findings left by the previous run", func(_ *testing.T, sctx *pipeline.StepContext, _ string) {
-			sctx.PreviousRunReviewRounds = []*db.StepRound{{FindingsJSON: &unreadable}}
+		{"an earlier review that a run stopping before Review hides", func(t *testing.T, sctx *pipeline.StepContext, _ string) {
+			previousReview(t, sctx, types.StepStatusAwaitingApproval)
+			run, err := sctx.DB.InsertRun(sctx.Repo.ID, sctx.Run.Branch, sctx.Run.HeadSHA, sctx.Run.BaseSHA)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := sctx.DB.InsertStepResult(run.ID, types.StepReview); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"an unreadable branch history", func(t *testing.T, sctx *pipeline.StepContext, _ string) {
+			dropTable(t, sctx, "step_rounds")
+		}},
+		{"an unreadable uncertified range", func(t *testing.T, sctx *pipeline.StepContext, _ string) {
+			dropTable(t, sctx, "uncertified_pipeline_ranges")
 		}},
 		{"a fix round", func(_ *testing.T, sctx *pipeline.StepContext, _ string) { sctx.Fixing = true }},
 		{"an answered question", func(_ *testing.T, sctx *pipeline.StepContext, _ string) { sctx.FinalizingAnswers = true }},
@@ -169,7 +241,7 @@ func TestAnUncoveredChangeGetsAnOrdinaryReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *calls != 1 || outcome.ReviewApprovedHeadSHA != head || strings.Contains(outcome.Findings, recordedReviewFindingID) {
+	if *calls != 1 || outcome.ReviewApprovedHeadSHA != head || strings.Contains(outcome.Findings, "recorded_review") {
 		t.Fatalf("calls = %d outcome = %+v, want one review turn of %s", *calls, outcome, head)
 	}
 }
@@ -190,6 +262,20 @@ func TestPRSummaryStatesAReviewDoneOutsideTheRun(t *testing.T) {
 		}
 		if strings.Contains(got, "No issues found") || strings.Contains(got, "passed") {
 			t.Errorf("summary claims a review that never ran: %s", got)
+		}
+	}
+	for _, provider := range []scm.Provider{scm.ProviderGitHub, scm.ProviderBitbucket} {
+		pipelineMD, risk := BuildPipelineSummaryFor([]*db.StepResult{step}, rounds, sctx.Run.HeadSHA, provider)
+		for name, body := range map[string]string{
+			"minimal appendix": minimalTail(risk, pipelineMD, provider),
+			"smallest section": pipelineSectionHeader(pipelineMD),
+		} {
+			if !strings.Contains(body, "Reviewed outside this run") || !strings.Contains(body, "outside-reviewer") {
+				t.Errorf("%s %s hides the outside review: %s", provider, name, body)
+			}
+			if provider == scm.ProviderGitHub && !strings.Contains(body, `"recorded_review_head_sha":"`+*sctx.Run.SubmittedHeadSHA) {
+				t.Errorf("%s attestation hides the outside review: %s", name, body)
+			}
 		}
 	}
 	if risk := extractRiskLine([]*db.StepResult{step}, rounds); risk != "" {

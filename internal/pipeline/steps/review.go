@@ -819,6 +819,8 @@ func parseReviewAnalyzerOutput(result *agent.Result) (Findings, error) {
 	if err := json.Unmarshal(result.Output, &findings); err != nil {
 		return findings, fmt.Errorf("validate review analyzer findings: %w", err)
 	}
+	// Only recordedReviewOutcome writes this; an agent that ran cannot claim it.
+	findings.RecordedReview = nil
 	findings.RiskLevel = strings.TrimSpace(findings.RiskLevel)
 	findings.RiskScope = strings.TrimSpace(findings.RiskScope)
 	if findings.RiskLevel == "" || strings.TrimSpace(findings.RiskRationale) == "" || findings.RiskScope == "" {
