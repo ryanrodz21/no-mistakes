@@ -3,6 +3,7 @@ package steps
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -32,7 +33,8 @@ func TestTestStep_LiveBudgetReplacesTheOpenEndedContract(t *testing.T) {
 	for _, want := range []string{
 		"Finish within 4m0s",
 		"Where the runbook says a kind of change drives nothing",
-		"the verdict is \"inconclusive\", never \"go\"",
+		`never "go" or "no-surface"`,
+		`Start the reason of a scenario you did not finish for lack of time with "Out of time:"`,
 		"a test timeout of at most 60 seconds",
 		`Mark a scenario "live": true ONLY when you drove it against the real product in this run`,
 		"Never guess a pass",
@@ -41,7 +43,7 @@ func TestTestStep_LiveBudgetReplacesTheOpenEndedContract(t *testing.T) {
 			t.Errorf("bounded evidence prompt is missing %q", want)
 		}
 	}
-	for _, reject := range []string{"Getting every scenario live is your responsibility", "truly impossible here", "%!"} {
+	for _, reject := range []string{"Getting every scenario live is your responsibility", "truly impossible here", "every scenario on the list still has to be driven", "obtain, install, or build the tool", "%!"} {
 		if strings.Contains(prompt, reject) {
 			t.Errorf("bounded evidence prompt still says %q", reject)
 		}
@@ -50,7 +52,7 @@ func TestTestStep_LiveBudgetReplacesTheOpenEndedContract(t *testing.T) {
 
 // The deadline covers the first invocation and its corrections together, and
 // reaching it parks rather than passing.
-func TestTestStep_LiveDeadlineIsSharedAcrossCorrectionsAndParks(t *testing.T) {
+func TestTestStep_LiveBudgetDeadlineIsSharedAcrossCorrectionsAndParks(t *testing.T) {
 	t.Parallel()
 	dir, baseSHA, headSHA := setupGitRepo(t)
 	const deadline = 400 * time.Millisecond
@@ -114,5 +116,58 @@ func TestTestStep_LiveBudgetLeavesTheRepairTurnAlone(t *testing.T) {
 	sctx.Config.Test.LiveDeadline = 12 * time.Minute
 	if got := testForegroundCommandEnv(sctx)[0]; got != "BASH_DEFAULT_TIMEOUT_MS=420000" {
 		t.Fatalf("repair turn env = %q, want its own 7m budget", got)
+	}
+}
+
+func TestTestStep_LiveBudgetTimeCutNeverReadsAsGo(t *testing.T) {
+	t.Parallel()
+	payload := func(verdict, result, reason string, live bool) json.RawMessage {
+		evidence := ""
+		if live {
+			evidence = "shot.png"
+		}
+		return json.RawMessage(fmt.Sprintf(`{"findings":[],"summary":"","tested":["ok"],"testing_summary":"ok","artifacts":[],"scenarios":[{"name":"a","result":%q,"live":%t,"evidence":%q,"reason":""},{"name":"b","result":"untested","live":false,"evidence":"","reason":%q}],"verdict":%q}`, result, live, evidence, reason, verdict))
+	}
+	noSurface := json.RawMessage(`{"findings":[],"summary":"","tested":["ok"],"testing_summary":"ok","artifacts":[],"scenarios":[{"name":"b","result":"untested","live":false,"evidence":"","reason":"Out of time: grading"}],"verdict":"no-surface"}`)
+	for name, tc := range map[string]struct {
+		bounded bool
+		outputs []json.RawMessage
+		want    string
+	}{
+		"time cut":                  {true, []json.RawMessage{payload("go", "pass", "Out of time: grading was not reached", true)}, types.TestVerdictInconclusive},
+		"time cut on no-surface":    {true, []json.RawMessage{noSurface}, types.TestVerdictInconclusive},
+		"time cut beside a failure": {true, []json.RawMessage{payload("no-go", "fail", "Out of time: grading", true)}, types.TestVerdictNoGo},
+		"time cut in a correction":  {true, []json.RawMessage{json.RawMessage(`{"findings":[],"summary":""}`), payload("go", "pass", "out of time: grading", true)}, types.TestVerdictInconclusive},
+		"runbook exemption":         {true, []json.RawMessage{payload("go", "pass", "The runbook says a server refactor drives nothing", true)}, types.TestVerdictGo},
+		"no budget set":             {false, []json.RawMessage{payload("go", "pass", "Out of time: grading", true)}, types.TestVerdictGo},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, baseSHA, headSHA := setupGitRepo(t)
+			calls := 0
+			ag := &mockAgent{
+				name: "test",
+				runFn: func(context.Context, agent.RunOpts) (*agent.Result, error) {
+					calls++
+					return &agent.Result{Output: tc.outputs[calls-1]}, nil
+				},
+			}
+			sctx := newTestContextWithDBRecords(t, ag, dir, baseSHA, headSHA, config.Commands{})
+			if tc.bounded {
+				sctx.Config.Test.LiveTarget = 4 * time.Minute
+				sctx.Config.Test.LiveDeadline = 12 * time.Minute
+			}
+			outcome, err := (&TestStep{}).Execute(sctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var findings Findings
+			if err := json.Unmarshal([]byte(outcome.Findings), &findings); err != nil {
+				t.Fatal(err)
+			}
+			if findings.Verdict != tc.want || outcome.NeedsApproval != (tc.want != types.TestVerdictGo) {
+				t.Fatalf("verdict = %q, parks = %t, want %q", findings.Verdict, outcome.NeedsApproval, tc.want)
+			}
+		})
 	}
 }
