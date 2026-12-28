@@ -73,6 +73,7 @@ type CIStep struct {
 	fixAgentCrashes      int
 	lastFixAgentCrash    string
 	transientReruns      checkRerunBudget // per-check rerun budget spent on provider-reported transient failures
+	rerunStateUnread     bool             // the persisted rerun budget could not be restored
 	pollIntervalOverride time.Duration    // if set, overrides computed poll interval (for testing)
 	waitForNextPoll      func(context.Context, time.Duration) error
 	now                  func() time.Time
@@ -944,11 +945,11 @@ func (s *CIStep) Execute(sctx *pipeline.StepContext) (outcome *pipeline.StepOutc
 						botComments:         botComments,
 						greenBots:           reviewBotCommentsAlways(sctx),
 					})
-					// The rules need a lone failure, so an outstanding rerun the
-					// rollup omits, or comments that could not be read, keep the
-					// ordinary path.
+					// The rules need proof of a lone failure. A rerun can hide
+					// behind a same-named check or drop out of the rollup, so
+					// any rerun, or anything unread, keeps the ordinary path.
 					if sctx.Config != nil && prStateKnown && state == scm.PRStateOpen && mergeabilityKnown &&
-						!readinessPending && len(awaitingRerun) == 0 && botCommentsRead && observedHead != "" && observedHead == sctx.Run.HeadSHA {
+						!readinessPending && s.neverRerun() && botCommentsRead && observedHead != "" && observedHead == sctx.Run.HeadSHA {
 						applyCIStatusRules(&findings, checks, observedHead, sctx.Config.CI.AskUserStatuses)
 					}
 					if hold := humanHoldMessage(checks); hold != "" {

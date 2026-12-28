@@ -499,11 +499,18 @@ func (s *CIStep) loadRerunBudget(sctx *pipeline.StepContext) {
 	encoded, err := sctx.DB.GetRunCIRerunState(sctx.Run.ID)
 	if err != nil {
 		sctx.Log(fmt.Sprintf("warning: could not read the persisted rerun budget: %v", err))
+		s.rerunStateUnread = true
 		return
 	}
 	if err := s.transientReruns.unmarshal(encoded); err != nil {
 		sctx.Log(fmt.Sprintf("warning: could not restore the persisted rerun budget: %v", err))
+		s.rerunStateUnread = true
 	}
+}
+
+// neverRerun reports whether this run is known not to have re-run any check.
+func (s *CIStep) neverRerun() bool {
+	return !s.rerunStateUnread && len(s.transientReruns.spent) == 0
 }
 
 // persistRerunBudget writes the rerun budget so a recovered run resumes with

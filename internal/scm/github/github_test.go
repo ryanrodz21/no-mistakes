@@ -2084,6 +2084,44 @@ func TestGitHubHelperProcess(t *testing.T) {
 	os.Exit(0)
 }
 
+// A status keeps its description, which a machine rule matches on, only when
+// one response holds the whole rollup of the queried commit.
+func TestCommitStatusDescriptionNeedsAWholeRollup(t *testing.T) {
+	t.Parallel()
+	const status = `{"__typename":"StatusContext","id":"SC_1","context":"Vercel","state":"FAILURE","description":"Deployment was blocked"}`
+	page := func(oid, rollup string) string {
+		return fmt.Sprintf(`{"data":{"repository":{"object":{"oid":%q,"statusCheckRollup":%s}}}}`, oid, rollup)
+	}
+	first := `{"contexts":{"nodes":[` + status + `],"pageInfo":{"hasNextPage":true,"endCursor":"c1"}}}`
+	last := `{"contexts":{"nodes":[` + status + `],"pageInfo":{"hasNextPage":false,"endCursor":""}}}`
+	for _, tc := range []struct {
+		name, first, second, want string
+	}{
+		{name: "whole", first: page("h1", last), want: "Deployment was blocked"},
+		{name: "another commit", first: page("h2", last)},
+		{name: "two pages", first: page("h1", first), second: page("h1", last)},
+		{name: "second page missing", first: page("h1", first), second: page("h1", "null")},
+		{name: "second page of another commit", first: page("h1", first), second: page("h2", last)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			command := githubCommitChecksCommand("", "test/repo", "h1")
+			host := New(githubTestCmdFactory(map[string]githubTestResponse{
+				command:                   {stdout: tc.first},
+				command + " -F cursor=c1": {stdout: tc.second},
+			}), nil, "", "test/repo")
+			checks, err := host.getCommitChecks(context.Background(), "h1")
+			if err != nil || len(checks) == 0 {
+				t.Fatalf("checks = %+v, err = %v", checks, err)
+			}
+			for _, check := range checks {
+				if check.StatusDescription != tc.want {
+					t.Fatalf("description = %q, want %q", check.StatusDescription, tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestHost_GetReviewComments(t *testing.T) {
 	t.Parallel()
 

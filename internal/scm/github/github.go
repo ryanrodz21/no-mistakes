@@ -731,8 +731,9 @@ func (h *Host) getCommitChecks(ctx context.Context, headSHA string) ([]scm.Check
 				check.Kind = scm.CheckKindStatus
 				check.Name = strings.TrimSpace(node.Context)
 				// Normalized names suffice for display. A machine rule needs
-				// the literal context and proof of the returned commit.
-				if check.Name == node.Context && response.Data.Repository.Object.OID == headSHA {
+				// the literal context, proof of the returned commit and a
+				// rollup that is whole in one response.
+				if check.Name == node.Context && cursor == "" && !contexts.PageInfo.HasNextPage && response.Data.Repository.Object.OID == headSHA {
 					check.StatusDescription = node.Description
 				}
 				if node.ID != "" {

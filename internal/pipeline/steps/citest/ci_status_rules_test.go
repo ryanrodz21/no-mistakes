@@ -190,32 +190,65 @@ func TestCIStep_AskUserStatusNeedsReadableReviewComments(t *testing.T) {
 	}
 }
 
-// GitHub can omit a re-run check from the rollup for a while. Its outcome is
-// still unknown, so a red status beside it is not a lone failure.
-func TestCIStep_AskUserStatusWaitsForAnOmittedRerun(t *testing.T) {
+// A re-run check can drop out of the rollup, or hide behind a check of the same
+// name, while its outcome is unknown. A red status beside it is then not known
+// to be a lone failure.
+func TestCIStep_AskUserStatusStandsAsideAfterARerun(t *testing.T) {
 	cancelled := `{"__typename":"CheckRun","databaseId":901,"name":"build","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://github.com/test/repo/actions/runs/900/job/901"}`
-	sctx, _, step := statusContext(t)
-	_, upstream, _, _ := setupCIRerunRepo(t)
-	sctx.Repo.UpstreamURL = upstream
-	sctx.Config.CI.RerunTransient = 1
-	polls := 0
-	step.SetWaitForNextPoll(func(context.Context, time.Duration) error {
-		polls++
-		if polls > 1 {
-			t.Fatal("unexpected third poll")
-		}
-		return nil
-	})
-	env, logFile := stepstest.FakeCIGHLoggedSequence(t, "OPEN", []string{
-		statusRollup(sctx.Run.HeadSHA, cancelled),
-		statusRollup(sctx.Run.HeadSHA, blockedStatus),
-	}, "MERGEABLE", "")
-	sctx.Env = append(env, "FAKE_CLI_PR_HEAD_SHA="+sctx.Run.HeadSHA)
-	out, err := step.Execute(sctx)
-	if got := strings.Count(ghLog(t, logFile), "run rerun"); got != 1 {
-		t.Fatalf("rerun requests = %d, want 1", got)
+	sibling := `{"__typename":"CheckRun","databaseId":911,"name":"build","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/test/repo/actions/runs/910/job/911"}`
+	for _, tc := range []struct{ name, first, second string }{
+		{"omitted", cancelled, blockedStatus},
+		{"behind a same-named check", cancelled + "," + sibling, sibling + "," + blockedStatus},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sctx, _, step := statusContext(t)
+			_, upstream, _, _ := setupCIRerunRepo(t)
+			sctx.Repo.UpstreamURL = upstream
+			sctx.Config.CI.RerunTransient = 1
+			polls := 0
+			step.SetWaitForNextPoll(func(context.Context, time.Duration) error {
+				polls++
+				if polls > 1 {
+					t.Fatal("unexpected third poll")
+				}
+				return nil
+			})
+			env, logFile := stepstest.FakeCIGHLoggedSequence(t, "OPEN", []string{
+				statusRollup(sctx.Run.HeadSHA, tc.first),
+				statusRollup(sctx.Run.HeadSHA, tc.second),
+			}, "MERGEABLE", "")
+			sctx.Env = append(env, "FAKE_CLI_PR_HEAD_SHA="+sctx.Run.HeadSHA)
+			out, err := step.Execute(sctx)
+			if got := strings.Count(ghLog(t, logFile), "run rerun"); got != 1 {
+				t.Fatalf("rerun requests = %d, want 1", got)
+			}
+			if err != nil || !out.NeedsApproval || !out.AutoFixable || pipeline.HasCIStatusDecision(out.Findings) {
+				t.Fatalf("expected ordinary repair after a rerun: %+v, %v", out, err)
+			}
+		})
 	}
+}
+
+// After a restart, rerun records that cannot be restored may hide a rerun.
+func TestCIStep_AskUserStatusNeedsReadableRerunRecords(t *testing.T) {
+	sctx, _, step := statusContext(t)
+	repo, err := sctx.DB.InsertRepo(sctx.WorkDir, "https://github.com/test/repo", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := sctx.DB.InsertRun(repo.ID, sctx.Run.Branch, sctx.Run.HeadSHA, sctx.Run.BaseSHA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.PRURL = sctx.Run.PRURL
+	sctx.Run, sctx.Repo = run, repo
+	if err := sctx.DB.SetRunCIRerunState(run.ID, "not-json"); err != nil {
+		t.Fatal(err)
+	}
+	raw := statusRollup(sctx.Run.HeadSHA, blockedStatus)
+	sctx.Env = append(stepstest.FakeCIGHMergeable(t, "OPEN", raw, "MERGEABLE"), "FAKE_CLI_PR_HEAD_SHA="+sctx.Run.HeadSHA)
+	out, err := step.Execute(sctx)
 	if err != nil || !out.NeedsApproval || !out.AutoFixable || pipeline.HasCIStatusDecision(out.Findings) {
-		t.Fatalf("expected ordinary repair beside an omitted rerun: %+v, %v", out, err)
+		t.Fatalf("expected ordinary repair with unreadable rerun records: %+v, %v", out, err)
 	}
 }

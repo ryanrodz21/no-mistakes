@@ -1572,7 +1572,7 @@ repository_overrides:
 
 Each entry requires a literal status name, a nonblank description prefix and verification instructions of up to 2,048 bytes. Matching is case-sensitive and preserves spaces. The first matching entry wins. A check run with the same name cannot match.
 
-The [CI step](/no-mistakes/reference/pipeline-steps/#ci) uses the description from GitHub's check rollup for the exact commit the run delivered. A match only changes how a lone failure reaches the operator. The blocking `ask-user` finding shows the status, commit, available link and instructions without spending a repair round. The description alone cannot prove the cause. For example, before treating a blocked Vercel deployment as a team access issue, verify that the deployment's `seatBlock` reports `TEAM_ACCESS_REQUIRED`.
+The [CI step](/no-mistakes/reference/pipeline-steps/#ci) uses the description from GitHub's check rollup for the exact commit the run delivered. A rule never matches after this run has re-run a check, when its rerun records or the review comments cannot be read, or when the rollup spans more than one page (100 checks). A match only changes how a lone failure reaches the operator. The blocking `ask-user` finding shows the status, commit, available link and instructions without spending a repair round. The description alone cannot prove the cause. For example, before treating a blocked Vercel deployment as a team access issue, verify that the deployment's `seatBlock` reports `TEAM_ACCESS_REQUIRED`.
 
 #### Machine-local review agents
 
