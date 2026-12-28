@@ -262,6 +262,7 @@ Previous test findings to address:
 		fallbackGuidance = `- Never treat "do not run everything" as permission to run nothing: if no existing check drives a scenario, perform repeatable product verification and retain its artifact, or report the scenario untested with the missing capability and how to provide it.
 - Follow repository testing rules before changing permanent tests. A missing-test finding must name the observable failure, why existing checks and product evidence do not cover it, and the independent expected result.`
 	}
+	scope := liveScopeFor(sctx, time.Now())
 	evidencePrompt := fmt.Sprintf(
 		`You are validating a code change by driving the product itself. Derive the scenarios this change must satisfy, then run each one against the real running product.
 
@@ -277,15 +278,15 @@ Derive the scenarios:
 - Where the intent names a failure mode, a guard, or a boundary, add an adversarial scenario that actively tries to break it rather than only confirming the happy path.
 - Keep the list proportionate to the change: cover what this change actually alters, not the whole product.
 - Once every scenario in your proportionate list has a recorded result, stop widening: author no further scenarios or fixtures, capture the evidence artifacts, and return your verdict and testing_summary then. Spend a remaining budget finishing the list you derived, not expanding it. This bounds expansion, not coverage: every scenario on the list still has to be driven.
-- This turn has at most %s of wall-clock time. When it runs out the turn is stopped and its result is lost: no verdict, no scenarios, and no artifacts. Scope the list and each scenario's evidence to finish well inside it.
+%s
 
 Drive each scenario:
 - Stand the product up the way an end user runs it, in an isolated environment, and drive each scenario end-to-end against that running product.
-- Getting every scenario live is your responsibility. When a scenario needs something that is not already provided - an environment, an instance, an account, records, a data set, an endpoint - find a workaround: build a disposable one yourself (throwaway fixtures, data, configuration, or a local instance), point the real product at it through whatever isolation the product supports (a separate root, home, or data directory, a temporary config, a local port, a sandbox or test mode), and drive the scenario there. A missing environment is a problem to solve, not a reason to skip the scenario. A scenario driven by the real product against a disposable setup you built is live; a fixture that stands in for the product itself is not.
+%s
 - Everything you build must stay disposable and isolated: never read or write the operator's real data, real configuration, or shared services, and tear it down before finishing unless it is evidence.
 - When a live scenario drives a TUI through a pseudo-terminal, give the pty a non-zero window size (TIOCSWINSZ) before the TUI reads its grid, and drain the master. A 0x0 grid makes the TUI exit immediately with a symptom such as "terminal reported a zero-sized grid" and never register, so a live UI check silently becomes a fake. Bare script(1) and pty.fork() from a non-tty parent typically yield that 0x0 grid.
 - Mark a scenario "live": true ONLY when you drove it against the real product in this run. Live describes execution, not tenant or production liveness. An actually executed local product or real SDK against a localhost emulator with synthetic inputs counts as live for that local scenario; it does not prove tenant, mailbox, Graph, or production behavior. Name the local surface and synthetic inputs in the scenario name and reason, and cite what actually ran in evidence. An unexecuted tenant or production scenario stays "untested" with "live": false and a reason, even when a local scenario passed. Both "pass" and "fail" require "live": true and evidence. A unit test, a stub, a mock, a recorded fixture, or reading the code is NOT live.
-- Return a scenario with result "untested" only when live validation is truly impossible here: every workaround you could find within the workspace boundary still cannot drive it. Its reason must state what you tried in order to drive it live and why each attempt cannot work, naming the specific tool, credential, permission, or authority that is out of reach and how to provide it. "No environment was provided" is not such a reason while you could have built a disposable one.
+%s
 - If a needed tool is not on PATH and has no repository-local path, do not search the host machine for it or install it system-wide or globally. Try another available route or obtain, install, or build the tool inside the disposable workspace and use it there. Only if no workspace-local route can drive the scenario live, report the affected scenario as "untested" with what you tried and why it could not work.
 - Never guess a pass, and never mark a scenario live because you believe it would work.
 - Report every scenario in the "scenarios" array with name, result ("pass", "fail", or "untested"), live, evidence, and reason.
@@ -335,7 +336,9 @@ Rules:
 		sctx.Run.HeadSHA,
 		configuredTestCommand,
 		runbook,
-		max(testAgentTimeout(sctx), testAgentWorkingTimeout(sctx)),
+		scope.time,
+		scope.reach,
+		scope.untested,
 		evidenceGuidance,
 		fallbackGuidance,
 		reassessHistory,
@@ -393,6 +396,55 @@ Rules:
 	}, nil
 }
 
+// liveScope is the part of the evidence prompt that says how far to go to drive
+// a scenario live: the time available, what to build, and when "untested" is
+// the right answer.
+type liveScope struct{ time, reach, untested string }
+
+// liveScopeFor returns the open-ended contract unless the operator bounded live
+// validation for this repository. The bounded one lets the runbook and the
+// clock end a scenario, but neither can turn an undriven material behavior into
+// a "go": it must come back "inconclusive", which parks.
+func liveScopeFor(sctx *pipeline.StepContext, now time.Time) liveScope {
+	target, deadline := liveBudget(sctx)
+	if deadline <= 0 {
+		return liveScope{
+			time:     fmt.Sprintf(`- This turn has at most %s of wall-clock time. When it runs out the turn is stopped and its result is lost: no verdict, no scenarios, and no artifacts. Scope the list and each scenario's evidence to finish well inside it.`, max(testAgentTimeout(sctx), testAgentWorkingTimeout(sctx))),
+			reach:    `- Getting every scenario live is your responsibility. When a scenario needs something that is not already provided - an environment, an instance, an account, records, a data set, an endpoint - find a workaround: build a disposable one yourself (throwaway fixtures, data, configuration, or a local instance), point the real product at it through whatever isolation the product supports (a separate root, home, or data directory, a temporary config, a local port, a sandbox or test mode), and drive the scenario there. A missing environment is a problem to solve, not a reason to skip the scenario. A scenario driven by the real product against a disposable setup you built is live; a fixture that stands in for the product itself is not.`,
+			untested: `- Return a scenario with result "untested" only when live validation is truly impossible here: every workaround you could find within the workspace boundary still cannot drive it. Its reason must state what you tried in order to drive it live and why each attempt cannot work, naming the specific tool, credential, permission, or authority that is out of reach and how to provide it. "No environment was provided" is not such a reason while you could have built a disposable one.`,
+		}
+	}
+	return liveScope{
+		time: fmt.Sprintf(`- Finish within %s: it is %s now, so aim to return by %s. Run "date" before you start each scenario and before each rerun. Once that time has passed, start nothing new: tear down and return what you have. The turn is stopped at %s and its result is lost: no verdict, no scenarios, and no artifacts.
+- Order the list by what would hurt most if it were broken: first what a user sees, may access, or has saved or graded, then the rest.
+- Prefer an existing test or walk that already shows the scenario over a script of your own. In a browser script you write, set a test timeout of at most 60 seconds and an action timeout of at most 10 seconds, so a wrong selector fails at once. Repair a failing script of your own at most twice. Do not replay the base commit or repeat a passing run unless a result is in doubt.`,
+			target, now.Format("15:04"), now.Add(target).Format("15:04"), now.Add(deadline).Format("15:04")),
+		reach: `- Drive each scenario the runbook above asks for. Where the runbook says a kind of change drives nothing, or limits what may be started for it, follow the runbook: that is the operator's decision, not a gap to work around. Otherwise, when a scenario needs an environment, an account or data that is not provided, build a small disposable one (throwaway fixtures, data, configuration, or a local instance) and point the real product at it. A fixture that stands in for the product itself is not live.`,
+		untested: `- Return a scenario with result "untested" when the runbook says not to drive it, when the time above ran out, or when it cannot be driven here. Its reason must say which, and for the last one what you tried.
+- An "untested" scenario the runbook excuses does not lower the verdict. Running out of time does: if a material behavior of this change (what a user sees, may access, or has saved or graded) was not driven for lack of time, the verdict is "inconclusive", never "go".`,
+	}
+}
+
+// liveBudget is the operator's bound on live validation for this repository;
+// zero when unset.
+func liveBudget(sctx *pipeline.StepContext) (target, deadline time.Duration) {
+	if sctx == nil || sctx.Config == nil {
+		return 0, 0
+	}
+	return sctx.Config.Test.LiveTarget, sctx.Config.Test.LiveDeadline
+}
+
+// evidenceTurnBudget is the silent budget and still-working cap for the next
+// evidence invocation. A configured live deadline is one absolute bound across
+// the first invocation and its corrections, so a rejected payload cannot buy
+// another full turn.
+func evidenceTurnBudget(sctx *pipeline.StepContext, started time.Time) (timeout, working time.Duration) {
+	if _, deadline := liveBudget(sctx); deadline > 0 {
+		return max(time.Until(started.Add(deadline)), time.Millisecond), 0
+	}
+	return testAgentTimeout(sctx), testAgentWorkingTimeout(sctx)
+}
+
 // testAnalyzerMaxAttempts is the number of evidence-analyzer invocations
 // allowed for one Test step Execute, including the first. An invalid
 // findings payload is not a product defect: it is returned to the analyzer
@@ -405,6 +457,7 @@ const testAnalyzerMaxAttempts = 3
 func runTestAnalyzer(sctx *pipeline.StepContext, prompt string) (Findings, error) {
 	current := prompt
 	var lastErr error
+	started := time.Now()
 	for attempt := 1; attempt <= testAnalyzerMaxAttempts; attempt++ {
 		if attempt > 1 {
 			sctx.Log(fmt.Sprintf(
@@ -414,10 +467,10 @@ func runTestAnalyzer(sctx *pipeline.StepContext, prompt string) (Findings, error
 				testAnalyzerMaxAttempts,
 			))
 		}
-		timeout := testAgentTimeout(sctx)
-		result, err := sctx.RunAgentBudget(sctx.Ctx, timeout, testAgentWorkingTimeout(sctx), errTestAgentTimeout, agent.RunOpts{
+		timeout, working := evidenceTurnBudget(sctx, started)
+		result, err := sctx.RunAgentBudget(sctx.Ctx, timeout, working, errTestAgentTimeout, agent.RunOpts{
 			RequireCompletedChildren: true,
-			Env:                      testForegroundCommandEnv(sctx),
+			Env:                      foregroundCommandEnv(max(timeout, working)),
 			Prompt:                   current,
 			CWD:                      sctx.WorkDir,
 			JSONSchema:               testFindingsSchema,
@@ -647,7 +700,10 @@ func testAgentTimeout(sctx *pipeline.StepContext) time.Duration {
 // command to the background and ends its turn, which RequireCompletedChildren
 // refuses (#1740).
 func testForegroundCommandEnv(sctx *pipeline.StepContext) []string {
-	budget := max(testAgentTimeout(sctx), testAgentWorkingTimeout(sctx))
+	return foregroundCommandEnv(max(testAgentTimeout(sctx), testAgentWorkingTimeout(sctx)))
+}
+
+func foregroundCommandEnv(budget time.Duration) []string {
 	ms := strconv.FormatInt(budget.Milliseconds(), 10)
 	return []string{"BASH_DEFAULT_TIMEOUT_MS=" + ms, "BASH_MAX_TIMEOUT_MS=" + ms}
 }
@@ -696,6 +752,7 @@ func testAgentTimeoutOutcome(sctx *pipeline.StepContext, err error, startHead st
 				"Re-running the same request costs another full budget, so no further attempt is made automatically. "+
 				"If this repository's targeted tests or evidence gathering routinely stay quiet longer than the default %s, raise test_agent_timeout in global config. "+
 				"If the turn was still producing output or running a child process, set or raise test_agent_working_timeout there instead: a turn runs past test_agent_timeout only up to that still-working cap. "+
+				"If this repository sets test.live_deadline under repository_overrides, that is the bound that cut live validation. "+
 				"Respond with fix to spend another budget: a repair turn runs only for selected findings other than this budget cut, then validation re-runs. Or abort and retry after raising the budget.",
 			err, cause, config.DefaultTestAgentTimeout),
 	}}

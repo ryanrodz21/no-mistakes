@@ -411,10 +411,35 @@ type RepositoryOverride struct {
 }
 
 // RepositoryTestRaw is the test block a repository_overrides entry may set:
-// only the additive live-validation runbook, never a setting that steers
-// evidence publication or the gate.
+// the additive live-validation runbook and how long this machine spends on the
+// evidence turn, never a setting that steers evidence publication or the gate.
 type RepositoryTestRaw struct {
 	Instructions string `yaml:"instructions"`
+	// LiveTarget and LiveDeadline bound live validation only, never a
+	// Test-repair turn. They are set together. Running out of either is
+	// missing evidence: the step still parks, so neither can pass a change.
+	LiveTarget   string `yaml:"live_target"`
+	LiveDeadline string `yaml:"live_deadline"`
+}
+
+// liveBudget parses the pair. Both zero means unset.
+func (raw RepositoryTestRaw) liveBudget() (target, deadline time.Duration, err error) {
+	if raw.LiveTarget == "" && raw.LiveDeadline == "" {
+		return 0, 0, nil
+	}
+	if raw.LiveTarget == "" || raw.LiveDeadline == "" {
+		return 0, 0, errors.New("test.live_target and test.live_deadline must be set together")
+	}
+	if target, err = parsePositiveDuration("test.live_target", raw.LiveTarget); err != nil {
+		return 0, 0, err
+	}
+	if deadline, err = parsePositiveDuration("test.live_deadline", raw.LiveDeadline); err != nil {
+		return 0, 0, err
+	}
+	if target >= deadline {
+		return 0, 0, fmt.Errorf("test.live_target (%s) must be shorter than test.live_deadline (%s)", target, deadline)
+	}
+	return target, deadline, nil
 }
 
 // OperatorReviewRaw is the review block the operator's global config may set,
@@ -1444,6 +1469,10 @@ type Test struct {
 	// the repository's remote and are rendered before, never instead of,
 	// Instructions.
 	RepositoryInstructions string
+	// LiveTarget and LiveDeadline come from the same entry (see
+	// RepositoryTestRaw). Zero keeps the test_agent_* budgets.
+	LiveTarget   time.Duration
+	LiveDeadline time.Duration
 	// InstructionsFile and PathInstructions come from the trusted
 	// default-branch repo config only. The Test step reads every
 	// instructions_file from the pinned trusted commit (TrustedConfigSHA).
@@ -3215,6 +3244,11 @@ func LoadGlobalFromBytes(data []byte) (*GlobalConfig, error) {
 		}
 		cfg.RepositoryOverrides = overrides
 	}
+	for key, override := range cfg.RepositoryOverrides {
+		if _, _, err := override.Test.liveBudget(); err != nil {
+			return nil, fmt.Errorf("invalid repository_overrides.%s: %w", key, err)
+		}
+	}
 	if err := validateOperatorReview(raw.Review, cfg.RepositoryOverrides); err != nil {
 		return nil, err
 	}
@@ -4606,6 +4640,8 @@ func merge(global *GlobalConfig, repo *RepoConfig, override *RepositoryOverride)
 		cfg.Review.Incremental = cfg.Review.Incremental || override.Review.Incremental
 		cfg.Document.RepositoryInstructions = strings.TrimSpace(override.Document.Instructions)
 		cfg.Test.RepositoryInstructions = strings.TrimSpace(override.Test.Instructions)
+		// Loading the global config already refused an invalid pair.
+		cfg.Test.LiveTarget, cfg.Test.LiveDeadline, _ = override.Test.liveBudget()
 		if len(override.ReviewAgents) > 0 {
 			// Per role: a named role replaces the global entry, the rest keep it.
 			roles := make(map[string]ReviewAgent, len(global.ReviewAgents)+len(override.ReviewAgents))
