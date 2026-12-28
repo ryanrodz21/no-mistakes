@@ -277,11 +277,8 @@ func (e *Executor) proveReusableSource(ctx context.Context, workDir string, curr
 		}
 		// A recorded review approves one commit, so it never moves to another
 		// commit on the strength of an identical tree.
-		if row.StepName == types.StepReview && row.FindingsJSON != nil {
-			findings, err := types.ParseFindingsJSON(*row.FindingsJSON)
-			if err != nil || findings.RecordedReview != nil {
-				return nil, "its review was recorded outside the run, or cannot be read"
-			}
+		if row.RecordedReview() != nil {
+			return nil, "its review was recorded outside the run"
 		}
 	}
 	// The review approval must name a head whose reviewed content is this

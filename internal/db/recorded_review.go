@@ -2,9 +2,12 @@ package db
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/kunchenguid/no-mistakes/internal/types"
 )
 
 // RecordedReview states that Reviewer approved HeadSHA outside any run, having
@@ -49,4 +52,46 @@ func (d *DB) GetRecordedReview(repoID, headSHA string) (*RecordedReview, error) 
 		return nil, fmt.Errorf("get recorded review: %w", err)
 	}
 	return r, nil
+}
+
+// StepRecordedReview is the provenance a Review step keeps when it completed
+// from a recorded review.
+type StepRecordedReview struct {
+	Reviewer string `json:"reviewer,omitempty"`
+	HeadSHA  string `json:"head_sha"`
+}
+
+// RecordedReview returns the provenance of a Review step that completed from a
+// recorded review, or nil when none did. A value that cannot be read still
+// returns a non-nil result, so it never passes for a review that ran.
+func (s *StepResult) RecordedReview() *StepRecordedReview {
+	if s == nil || s.RecordedReviewJSON == nil {
+		return nil
+	}
+	r := &StepRecordedReview{}
+	if err := json.Unmarshal([]byte(*s.RecordedReviewJSON), r); err != nil {
+		return &StepRecordedReview{Reviewer: "an unreadable record", HeadSHA: "unknown"}
+	}
+	return r
+}
+
+// SetStepRecordedReview replaces the provenance of the Review step row id. A nil
+// review clears it. An error means the row does not state how it was reviewed.
+func (d *DB) SetStepRecordedReview(id string, review *StepRecordedReview) error {
+	var value any
+	if review != nil {
+		raw, err := json.Marshal(review)
+		if err != nil {
+			return fmt.Errorf("set step recorded review: %w", err)
+		}
+		value = string(raw)
+	}
+	result, err := d.sql.Exec(`UPDATE step_results SET recorded_review = ? WHERE id = ? AND step_name = ?`, value, id, string(types.StepReview))
+	if err != nil {
+		return fmt.Errorf("set step recorded review: %w", err)
+	}
+	if n, err := result.RowsAffected(); err != nil || (review != nil && n != 1) {
+		return fmt.Errorf("set step recorded review: %s is not a review step (%v)", id, err)
+	}
+	return nil
 }

@@ -26,7 +26,7 @@ func recordedReviewFixture(t *testing.T) (sctx *pipeline.StepContext, base strin
 	calls = new(int)
 	ag := &mockAgent{name: "reviewer", runFn: func(context.Context, agent.RunOpts) (*agent.Result, error) {
 		*calls++
-		return &agent.Result{Output: []byte(`{"findings":[],"summary":"clean","recorded_review":{"reviewer":"forged","head_sha":"x"},"risk_level":"low","risk_rationale":"small","risk_scope":"source-or-external","reviewed_paths":["feature.txt","feature2.txt","extra.txt"]}`)}, nil
+		return &agent.Result{Output: []byte(`{"findings":[],"summary":"clean","risk_level":"low","risk_rationale":"small","risk_scope":"source-or-external","reviewed_paths":["feature.txt","feature2.txt","extra.txt"]}`)}, nil
 	}}
 	sctx = newTestContext(t, ag, dir, base, head, config.Commands{})
 	database, err := db.Open(recordedReviewDBPath(sctx))
@@ -41,6 +41,11 @@ func recordedReviewFixture(t *testing.T) (sctx *pipeline.StepContext, base strin
 	if sctx.Run, err = database.InsertRun(sctx.Repo.ID, "refs/heads/feature", head, base); err != nil {
 		t.Fatal(err)
 	}
+	step, err := database.InsertStepResult(sctx.Run.ID, types.StepReview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sctx.StepResultID = step.ID
 	sctx.Config.Review.AcceptRecorded = true
 	sctx.Run.SubmittedHeadSHA = &head
 	recordReview(t, sctx, head, base)
@@ -49,6 +54,15 @@ func recordedReviewFixture(t *testing.T) (sctx *pipeline.StepContext, base strin
 
 func recordedReviewDBPath(sctx *pipeline.StepContext) string {
 	return filepath.Join(filepath.Dir(sctx.WorkDir), "recorded-review.db")
+}
+
+func reviewRow(t *testing.T, sctx *pipeline.StepContext) *db.StepResult {
+	t.Helper()
+	row, err := sctx.DB.GetStepResult(sctx.StepResultID)
+	if err != nil || row == nil {
+		t.Fatalf("review row = %+v, %v", row, err)
+	}
+	return row
 }
 
 func recordReview(t *testing.T, sctx *pipeline.StepContext, head, base string) {
@@ -116,10 +130,9 @@ func TestRecordedReviewCompletesReviewWithoutAnAgent(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		arrange func(*testing.T, *pipeline.StepContext)
-		rebased bool
 	}{
 		{name: "the exact commit", arrange: func(*testing.T, *pipeline.StepContext) {}},
-		{name: "replayed unchanged onto a moved base", arrange: moveBaseAndRebase, rebased: true},
+		{name: "replayed unchanged onto a moved base", arrange: moveBaseAndRebase},
 		{name: "the previous run was reviewed outside too", arrange: func(t *testing.T, sctx *pipeline.StepContext) {
 			previousReview(t, sctx, types.StepStatusCompleted)
 		}},
@@ -148,13 +161,11 @@ func TestRecordedReviewCompletesReviewWithoutAnAgent(t *testing.T) {
 			if outcome.NeedsApproval || outcome.ReviewApprovedHeadSHA != sctx.Run.HeadSHA {
 				t.Fatalf("outcome = %+v, want approval of %s", outcome, sctx.Run.HeadSHA)
 			}
-			for _, want := range []string{"outside-reviewer", submitted, "No review agent ran here"} {
-				if !strings.Contains(outcome.Findings, want) {
-					t.Errorf("findings do not say %q: %s", want, outcome.Findings)
-				}
+			if outcome.Findings != "" {
+				t.Errorf("findings = %s, want none: nothing was found here", outcome.Findings)
 			}
-			if got := strings.Contains(outcome.Findings, "replays those commits unchanged"); got != tc.rebased {
-				t.Errorf("rebase stated = %v, want %v: %s", got, tc.rebased, outcome.Findings)
+			if got := reviewRow(t, sctx).RecordedReview(); got == nil || got.Reviewer != "outside-reviewer" || got.HeadSHA != submitted {
+				t.Errorf("stored provenance = %+v, want outside-reviewer at %s", got, submitted)
 			}
 		})
 	}
@@ -225,9 +236,16 @@ func TestRecordedReviewThatDoesNotCoverTheChangeIsIgnored(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			sctx, base, _ := recordedReviewFixture(t)
 			tc.arrange(t, sctx, base)
+			// A stale claim from an execution that crashed before completing.
+			if err := sctx.DB.SetStepRecordedReview(sctx.StepResultID, &db.StepRecordedReview{Reviewer: "stale", HeadSHA: base}); err != nil {
+				t.Fatal(err)
+			}
 			outcome, err := recordedReviewOutcome(sctx, base)
 			if err != nil || outcome != nil {
 				t.Fatalf("outcome = %+v err = %v, want this step to review the change itself", outcome, err)
+			}
+			if got := reviewRow(t, sctx).RecordedReview(); got != nil {
+				t.Fatalf("the row still claims an outside review: %+v", got)
 			}
 		})
 	}
@@ -241,23 +259,52 @@ func TestAnUncoveredChangeGetsAnOrdinaryReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *calls != 1 || outcome.ReviewApprovedHeadSHA != head || strings.Contains(outcome.Findings, "recorded_review") {
+	if *calls != 1 || outcome.ReviewApprovedHeadSHA != head || reviewRow(t, sctx).RecordedReview() != nil {
 		t.Fatalf("calls = %d outcome = %+v, want one review turn of %s", *calls, outcome, head)
+	}
+}
+
+func TestRecordedReviewIsNotAcceptedWithoutDurableProvenance(t *testing.T) {
+	sctx, base, _ := recordedReviewFixture(t)
+	sctx.StepResultID = "no-such-row"
+	if outcome, err := recordedReviewOutcome(sctx, base); err != nil || outcome != nil {
+		t.Fatalf("outcome = %+v err = %v, want an ordinary review when the provenance cannot be stored", outcome, err)
 	}
 }
 
 func TestPRSummaryStatesAReviewDoneOutsideTheRun(t *testing.T) {
 	sctx, _, _ := recordedReviewFixture(t)
-	outcome, err := (&ReviewStep{}).Execute(sctx)
+	if _, err := (&ReviewStep{}).Execute(sctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := sctx.DB.UpdateStepStatus(sctx.StepResultID, types.StepStatusCompleted); err != nil {
+		t.Fatal(err)
+	}
+	// A delivery retry renders the carried row, which has no findings.
+	retry, err := sctx.DB.InsertRun(sctx.Repo.ID, sctx.Run.Branch, sctx.Run.HeadSHA, sctx.Run.BaseSHA)
 	if err != nil {
 		t.Fatal(err)
 	}
-	step := &db.StepResult{ID: "s1", StepName: types.StepReview, Status: types.StepStatusCompleted, FindingsJSON: &outcome.Findings}
-	rounds := map[string][]*db.StepRound{"s1": {{Round: 1, Trigger: "initial", FindingsJSON: &outcome.Findings}}}
+	carried, err := sctx.DB.InsertCarriedStepResult(retry.ID, reviewRow(t, sctx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reread, err := sctx.DB.GetStepResult(carried.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, step := range map[string]*db.StepResult{"own": reviewRow(t, sctx), "carried": reread} {
+		t.Run(name, func(t *testing.T) { assertOutsideReviewDisclosed(t, step, *sctx.Run.SubmittedHeadSHA) })
+	}
+}
+
+func assertOutsideReviewDisclosed(t *testing.T, step *db.StepResult, reviewed string) {
+	t.Helper()
+	rounds := map[string][]*db.StepRound{step.ID: {{Round: 1, Trigger: "initial"}}}
 	for _, flavor := range []prBodyFlavor{prBodyHTML, prBodyMarkdown} {
-		line, detail := buildStepEntry(step, rounds["s1"], flavor)
+		line, detail := buildStepEntry(step, rounds[step.ID], flavor)
 		got := line + "\n" + detail
-		if !strings.Contains(got, "done outside this run") || !strings.Contains(got, "outside-reviewer") || !strings.Contains(got, *sctx.Run.SubmittedHeadSHA) {
+		if !strings.Contains(got, "done outside this run") || !strings.Contains(got, "outside-reviewer") || !strings.Contains(got, reviewed) {
 			t.Errorf("summary does not name the outside review: %s", got)
 		}
 		if strings.Contains(got, "No issues found") || strings.Contains(got, "passed") {
@@ -265,7 +312,7 @@ func TestPRSummaryStatesAReviewDoneOutsideTheRun(t *testing.T) {
 		}
 	}
 	for _, provider := range []scm.Provider{scm.ProviderGitHub, scm.ProviderBitbucket} {
-		pipelineMD, risk := BuildPipelineSummaryFor([]*db.StepResult{step}, rounds, sctx.Run.HeadSHA, provider)
+		pipelineMD, risk := BuildPipelineSummaryFor([]*db.StepResult{step}, rounds, reviewed, provider)
 		for name, body := range map[string]string{
 			"minimal appendix": minimalTail(risk, pipelineMD, provider),
 			"smallest section": pipelineSectionHeader(pipelineMD),
@@ -273,10 +320,15 @@ func TestPRSummaryStatesAReviewDoneOutsideTheRun(t *testing.T) {
 			if !strings.Contains(body, "Reviewed outside this run") || !strings.Contains(body, "outside-reviewer") {
 				t.Errorf("%s %s hides the outside review: %s", provider, name, body)
 			}
-			if provider == scm.ProviderGitHub && !strings.Contains(body, `"recorded_review_head_sha":"`+*sctx.Run.SubmittedHeadSHA) {
+			if provider == scm.ProviderGitHub && !strings.Contains(body, `"recorded_review_head_sha":"`+reviewed) {
 				t.Errorf("%s attestation hides the outside review: %s", name, body)
 			}
 		}
+	}
+	body, _ := BuildPipelineSummaryFor([]*db.StepResult{step}, rounds, reviewed, scm.ProviderGitHub)
+	repaired, ok := rebindPipelineAttestationHead(body, strings.Repeat("b", 40))
+	if !ok || !strings.Contains(repaired, `"recorded_review_head_sha":"`+reviewed) {
+		t.Errorf("a CI repair erased the outside review from the attestation: %s", repaired)
 	}
 	if risk := extractRiskLine([]*db.StepResult{step}, rounds); risk != "" {
 		t.Errorf("risk line = %q, want none without an assessment", risk)

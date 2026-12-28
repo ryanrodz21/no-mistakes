@@ -323,13 +323,6 @@ type ReviewCoverageScope struct {
 	CarriedPaths       []string `json:"carried_paths,omitempty"`
 }
 
-// RecordedReview is pipeline-written provenance: Review completed from an
-// approval recorded outside the run and no review agent ran.
-type RecordedReview struct {
-	Reviewer string `json:"reviewer"`
-	HeadSHA  string `json:"head_sha"`
-}
-
 // Findings is the structured findings payload exchanged across pipeline, IPC, and TUI.
 //
 // Scenarios and Verdict are the test step's live-validation contract. Both are
@@ -347,7 +340,6 @@ type Findings struct {
 	// never read as resolution. Empty on every non-review payload.
 	ReviewedPaths       []string             `json:"reviewed_paths,omitempty"`
 	ReviewCoverageScope *ReviewCoverageScope `json:"review_coverage_scope,omitempty"`
-	RecordedReview      *RecordedReview      `json:"recorded_review,omitempty"`
 	// WithdrawnFindings is an answer round's explicit re-adjudication: the
 	// carried findings the reviewer now says no longer hold, each with its
 	// reason. On an answer round a carried finding leaves the outstanding set
@@ -375,7 +367,6 @@ type findingsWire struct {
 	Summary             string               `json:"summary"`
 	ReviewedPaths       []string             `json:"reviewed_paths"`
 	ReviewCoverageScope *ReviewCoverageScope `json:"review_coverage_scope"`
-	RecordedReview      *RecordedReview      `json:"recorded_review"`
 	WithdrawnFindings   []WithdrawnFinding   `json:"withdrawn_findings"`
 	Tested              []string             `json:"tested"`
 	TestingSummary      string               `json:"testing_summary"`
@@ -405,7 +396,6 @@ func ParseFindingsJSON(raw string) (Findings, error) {
 		Summary:             wire.Summary,
 		ReviewedPaths:       wire.ReviewedPaths,
 		ReviewCoverageScope: wire.ReviewCoverageScope,
-		RecordedReview:      wire.RecordedReview,
 		WithdrawnFindings:   wire.WithdrawnFindings,
 		Tested:              wire.Tested,
 		TestingSummary:      wire.TestingSummary,

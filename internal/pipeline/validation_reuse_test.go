@@ -19,14 +19,19 @@ import (
 // of HEAD with the integration branch.
 type reuseReviewStep struct {
 	calls    int
-	findings string
+	recorded *db.StepRecordedReview
 }
 
 func (s *reuseReviewStep) Name() types.StepName { return types.StepReview }
 
 func (s *reuseReviewStep) Execute(sctx *StepContext) (*StepOutcome, error) {
 	s.calls++
-	return &StepOutcome{ReviewApprovedHeadSHA: sctx.Run.HeadSHA, Findings: s.findings}, nil
+	if s.recorded != nil {
+		if err := sctx.DB.SetStepRecordedReview(sctx.StepResultID, s.recorded); err != nil {
+			return nil, err
+		}
+	}
+	return &StepOutcome{ReviewApprovedHeadSHA: sctx.Run.HeadSHA}, nil
 }
 
 func (s *reuseReviewStep) ValidationBase(sctx *StepContext) (string, string, error) {
@@ -218,7 +223,7 @@ func TestValidationReuse_EmptyCommitCarriesTheValidatedRun(t *testing.T) {
 func TestValidationReuse_NeverMovesARecordedReviewToAnotherCommit(t *testing.T) {
 	f := newReuseFixture(t)
 	first := newReusePipeline()
-	first.review.findings = `{"findings":[],"recorded_review":{"reviewer":"outside","head_sha":"` + f.head() + `"}}`
+	first.review.recorded = &db.StepRecordedReview{Reviewer: "outside", HeadSHA: f.head()}
 	f.run(reuseConfig("cfg"), first, "ship the feature")
 	execGit(t, f.workDir, "commit", "--allow-empty", "-m", "same tree, unreviewed commit")
 	second := newReusePipeline()

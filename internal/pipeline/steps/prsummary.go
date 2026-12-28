@@ -185,9 +185,9 @@ func buildPipelineSummaryFor(steps []*db.StepResult, rounds map[string][]*db.Ste
 	b.WriteString(noMistakesPRSignature)
 	// In the introduction, because every appendix mode and size limit keeps it.
 	for _, sr := range steps {
-		if recorded := recordedReviewOf(sr); recorded != nil {
-			b.WriteString(neutralizeAttestationMarkers(provider, fmt.Sprintf(" **Reviewed outside this run** by %s at `%s`; no review agent ran here.",
-				escapePRText(recorded.Reviewer, flavor), recorded.HeadSHA)))
+		if recorded := sr.RecordedReview(); recorded != nil {
+			b.WriteString(" ")
+			b.WriteString(neutralizeAttestationMarkers(provider, recordedReviewNotice(recorded, flavor)))
 		}
 	}
 	b.WriteString("\n\n")
@@ -239,7 +239,7 @@ func newPipelineAttestation(steps []*db.StepResult, rounds map[string][]*db.Step
 			Step:   sr.StepName,
 			Status: sr.Status,
 		}
-		if recorded := recordedReviewOf(sr); recorded != nil {
+		if recorded := sr.RecordedReview(); recorded != nil {
 			item.RecordedReviewHeadSHA = recorded.HeadSHA
 		}
 		if sr.StepName == types.StepTest && sr.OverrideReason != nil {
@@ -359,6 +359,14 @@ func rebindPipelineAttestationWithSteps(body, newHeadSHA string, steps []*db.Ste
 				if reason := strings.TrimSpace(s.OverrideReason); reason != "" {
 					sr.OverrideReason = &reason
 				}
+			}
+			if s.RecordedReviewHeadSHA != "" {
+				raw, err := json.Marshal(db.StepRecordedReview{HeadSHA: s.RecordedReviewHeadSHA})
+				if err != nil {
+					return body, false
+				}
+				recorded := string(raw)
+				sr.RecordedReviewJSON = &recorded
 			}
 			steps = append(steps, sr)
 		}
@@ -1252,6 +1260,10 @@ func buildStepEntry(sr *db.StepResult, rounds []*db.StepRound, flavor prBodyFlav
 		return buildDetail(fmt.Sprintf("⏭️ **%s** - skipped", name))
 	}
 
+	if sr.RecordedReview() != nil {
+		return buildDetail(fmt.Sprintf("☑️ **%s** - done outside this run", name))
+	}
+
 	// Parse the final findings on the step result (last state).
 	var finalFindings *types.Findings
 	finalFindingsParsed := sr.FindingsJSON == nil
@@ -1302,10 +1314,6 @@ func buildStepEntry(sr *db.StepResult, rounds []*db.StepRound, flavor prBodyFlav
 	// Unreadable final findings - can't make claims about the outcome.
 	if hasUnreadableFinalFindings {
 		return buildDetail(fmt.Sprintf("⚠️ **%s** - findings unavailable", name))
-	}
-
-	if recordedReviewOf(sr) != nil {
-		return buildDetail(fmt.Sprintf("☑️ **%s** - done outside this run", name))
 	}
 
 	if sr.StepName == types.StepReview && (riskLevel == "medium" || riskLevel == "high") && !hadAnyFindings {
@@ -1488,6 +1496,9 @@ func buildFixResultText(rounds []*db.StepRound) string {
 // prefixed with its recorded outcome so a reader can follow the result without
 // mentally replaying rounds.
 func buildStepDetails(summaryLine string, sr *db.StepResult, rounds []*db.StepRound, flavor prBodyFlavor) string {
+	if recorded := sr.RecordedReview(); recorded != nil {
+		return foldPRBlock(summaryLine, recordedReviewNotice(recorded, flavor), flavor)
+	}
 	var inner strings.Builder
 	// A skipped step whose rounds recorded no findings never checked
 	// anything, so "No issues found" under a "skipped" summary would

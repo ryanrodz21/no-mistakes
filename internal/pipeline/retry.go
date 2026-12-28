@@ -103,7 +103,8 @@ func refuseCheckpoint(proof, format string, args ...any) error {
 // rows that never ran. A run that never pushed continues only from a step
 // that failed on an agent invocation error, and no carried row may be Test or
 // a later step, because Test's evidence and every later step's work are not
-// kept after a run ends. A run that pushed continues only its delivery (see
+// kept after a run ends. A recorded review is not carried either: Review must
+// prove it again against the current base. A run that pushed continues only its delivery (see
 // planDeliveryCheckpoint).
 func PlanRetryCheckpoint(database *db.DB, run *db.Run, steps []Step) (*RetryCheckpoint, error) {
 	rows, err := database.GetStepsByRun(run.ID)
@@ -141,6 +142,9 @@ func PlanRetryCheckpoint(database *db.DB, run *db.Run, steps []Step) (*RetryChec
 		return nil, refuseCheckpoint(RetryProofCause, "step %s did not fail on an agent invocation error (provider, transport, or agent process), so the failure may be about the change itself", row.StepName)
 	}
 	for _, carried := range rows[:failed] {
+		if carried.RecordedReview() != nil {
+			return nil, refuseCheckpoint(RetryProofEvidence, "the review was recorded outside the run, and only a new run proves that it still covers the change; start one with axi run")
+		}
 		if carried.StepName.Order() >= types.StepTest.Order() {
 			return nil, refuseCheckpoint(RetryProofEvidence, "step %s failed after %s, and a continuation cannot carry %s or any later step because their evidence is not kept after a run ends", row.StepName, carried.StepName, types.StepTest)
 		}

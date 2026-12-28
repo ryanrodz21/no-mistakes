@@ -230,6 +230,26 @@ func TestPlanRetryCheckpointNeverCarriesTestOrALaterStep(t *testing.T) {
 	}
 }
 
+func TestPlanRetryCheckpointRefusesToCarryARecordedReview(t *testing.T) {
+	database, _, _, repo := setupTest(t)
+	names := []types.StepName{types.StepReview, types.StepTest, types.StepPush}
+	source := failedSourceRun(t, database, repo, names, types.StepTest)
+	if _, err := PlanRetryCheckpoint(database, source, stepsNamed(names...)); err != nil {
+		t.Fatalf("an ordinary review was refused: %v", err)
+	}
+	rows, err := database.GetStepsByRun(source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.SetStepRecordedReview(rows[0].ID, &db.StepRecordedReview{Reviewer: "outside", HeadSHA: "h"}); err != nil {
+		t.Fatal(err)
+	}
+	var refusal *RetryRefusal
+	if _, err := PlanRetryCheckpoint(database, source, stepsNamed(names...)); !errors.As(err, &refusal) || refusal.Proof != RetryProofEvidence {
+		t.Fatalf("err = %v, want a refusal: the diff base may have moved since the record was proven", err)
+	}
+}
+
 func TestExecutor_RetryCarriesTheStepsBeforeTheFailedOneAndRestartsIt(t *testing.T) {
 	database, p, _, repo := setupTest(t)
 	names := []types.StepName{types.StepRebase, types.StepReview, types.StepTest, types.StepDocument, types.StepLint}
