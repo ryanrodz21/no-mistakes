@@ -304,6 +304,17 @@ CREATE TABLE IF NOT EXISTS validation_reuses (
     base_tree       TEXT NOT NULL,
     created_at      INTEGER NOT NULL
 );
+
+-- A review that approved head_sha outside any run, covering every commit above
+-- base_sha. The Review step reads it only when the machine opted in.
+CREATE TABLE IF NOT EXISTS recorded_reviews (
+    repo_id    TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    head_sha   TEXT NOT NULL,
+    base_sha   TEXT NOT NULL,
+    reviewer   TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (repo_id, head_sha)
+);
 `
 
 // migrationStatements hold additive schema changes applied to databases that

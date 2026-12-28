@@ -1551,7 +1551,7 @@ repository_overrides:
 
 They are set together, and the target must be the shorter one. The agent is told to aim for the target, to follow the runbook on what needs no live run, and to report what it did not reach as `untested`. The deadline is one absolute limit for the evidence turn and its corrections together, in place of [`test_agent_timeout`](#test_agent_timeout) and [`test_agent_working_timeout`](#test_agent_working_timeout), which still bound Test-repair turns. Neither can pass a change: a scenario reported as `Out of time:` or a report that cannot be read, turns a `go` or `no-surface` verdict into `inconclusive`, and reaching the deadline parks the step.
 All three are additive only: the repository's trusted values still apply in full, and a pushed branch can supply none of them.
-Under `review` only `path_instructions` and [`incremental`](#reviewincremental) are accepted, under `document` only `instructions`, and under `test` only `instructions`, `live_target`, and `live_deadline`; settings that could weaken a gate, such as `no_ci`, `allow_repo_commands`, or `pr.base_branch`, are not accepted here.
+Under `review` only `path_instructions`, [`incremental`](#reviewincremental) and [`accept_recorded`](#machine-local-recorded-reviews) are accepted, under `document` only `instructions`, and under `test` only `instructions`, `live_target`, and `live_deadline`; settings that could weaken a gate, such as `no_ci`, `allow_repo_commands`, or `pr.base_branch`, are not accepted here.
 Changes apply to the next run, and to a run recovered after a daemon restart, which re-reads this file.
 
 Eval replay cases store no remote URL, so a replay does not apply a matching entry's review, documentation, or test guidance.
@@ -1573,6 +1573,23 @@ repository_overrides:
 Each entry requires a literal status name, a nonblank description prefix and verification instructions of up to 2,048 bytes. Matching is case-sensitive and preserves spaces. The first matching entry wins. A check run with the same name cannot match.
 
 The [CI step](/no-mistakes/reference/pipeline-steps/#ci) uses the description from GitHub's check rollup for the exact commit the run delivered. A rule never matches after this run has re-run a check, when its rerun records or the review comments cannot be read, or when the rollup spans more than one page (100 checks). A match only changes how a lone failure reaches the operator. The blocking `ask-user` finding shows the status, commit, available link and instructions without spending a repair round. The description alone cannot prove the cause. For example, before treating a blocked Vercel deployment as a team access issue, verify that the deployment's `seatBlock` reports `TEAM_ACCESS_REQUIRED`.
+
+#### Machine-local recorded reviews
+
+Set `repository_overrides.<remote>.review.accept_recorded` when a reviewer outside the pipeline already reads each change before `axi run`, and a second AI review of the same commits is not worth its time. It is off by default. Only a matching entry in this machine's global config can turn it on: the global `review` block and both copies of the repository's `.no-mistakes.yaml` cannot.
+
+```yaml
+repository_overrides:
+  https://github.com/acme/widget.git:
+    review:
+      accept_recorded: true
+```
+
+After that reviewer approves a commit, record it with [`axi record-review`](/no-mistakes/reference/cli/#no-mistakes-axi-record-review) and start the run. The [Review step](/no-mistakes/reference/pipeline-steps/#review) owns when a record counts. Every later step still runs.
+
+:::caution
+The record is this machine's word that the review happened; nothing checks the reviewer's verdict. The outside reviewer does not receive the pipeline's review prompt, so give it the repository's `review.path_instructions` and the intent yourself.
+:::
 
 #### Machine-local review agents
 

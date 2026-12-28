@@ -1291,6 +1291,10 @@ func buildStepEntry(sr *db.StepResult, rounds []*db.StepRound, flavor prBodyFlav
 		return buildDetail(fmt.Sprintf("⚠️ **%s** - findings unavailable", name))
 	}
 
+	if sr.StepName == types.StepReview && isRecordedReview(finalFindings) {
+		return buildDetail(fmt.Sprintf("☑️ **%s** - done outside this run", name))
+	}
+
 	if sr.StepName == types.StepReview && (riskLevel == "medium" || riskLevel == "high") && !hadAnyFindings {
 		return buildDetail(fmt.Sprintf("%s **%s** - %s risk", riskEmoji(riskLevel), name, riskLevel))
 	}

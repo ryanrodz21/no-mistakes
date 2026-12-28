@@ -405,7 +405,7 @@ type RepositoryOverride struct {
 	Commit       GlobalCommitRaw            `yaml:"commit"`
 	PR           RepositoryPRRaw            `yaml:"pr"`
 	Commands     map[string]CommandOverride `yaml:"commands"`
-	Review       OperatorReviewRaw          `yaml:"review"`
+	Review       RepositoryReviewRaw        `yaml:"review"`
 	Document     DocumentRaw                `yaml:"document"`
 	Test         RepositoryTestRaw          `yaml:"test"`
 	ReviewAgents map[string]ReviewAgent     `yaml:"review_agents"`
@@ -420,6 +420,16 @@ type CIStatusRule struct {
 	Check             string `yaml:"check"`
 	DescriptionPrefix string `yaml:"description_prefix"`
 	Instructions      string `yaml:"instructions"`
+}
+
+// RepositoryReviewRaw is the review block a repository_overrides entry may set:
+// the operator's review settings plus AcceptRecorded, which is deliberately
+// absent from the global block and from both copies of the repository config.
+type RepositoryReviewRaw struct {
+	OperatorReviewRaw `yaml:",inline"`
+	// AcceptRecorded lets a review recorded with `axi record-review` stand in
+	// for the Review step's own agent turn on exactly the commits it covered.
+	AcceptRecorded bool `yaml:"accept_recorded"`
 }
 
 // RepositoryTestRaw is the test block a repository_overrides entry may set:
@@ -1298,6 +1308,8 @@ type Review struct {
 	// the trusted repository config, the global review block, or the matching
 	// repository_overrides entry turns it on.
 	Incremental bool
+	// AcceptRecorded comes only from the matching repository_overrides entry.
+	AcceptRecorded bool
 }
 
 // PathInstructionSource is one provenance-labeled set of review path
@@ -4654,6 +4666,7 @@ func merge(global *GlobalConfig, repo *RepoConfig, override *RepositoryOverride)
 		cfg.CommandOverrides = copyCommandOverrides(override.Commands)
 		cfg.Review.RepositoryPathInstructions = resolvePathInstructions(override.Review.PathInstructions)
 		cfg.Review.Incremental = cfg.Review.Incremental || override.Review.Incremental
+		cfg.Review.AcceptRecorded = override.Review.AcceptRecorded
 		cfg.Document.RepositoryInstructions = strings.TrimSpace(override.Document.Instructions)
 		cfg.Test.RepositoryInstructions = strings.TrimSpace(override.Test.Instructions)
 		// Loading the global config already refused an invalid pair.

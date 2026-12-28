@@ -34,6 +34,9 @@ func (s *ReviewStep) Execute(sctx *pipeline.StepContext) (*pipeline.StepOutcome,
 	if err != nil {
 		return nil, err
 	}
+	if outcome, err := recordedReviewOutcome(sctx, baseSHA); outcome != nil || err != nil {
+		return outcome, err
+	}
 	branch := sctx.Run.Branch
 	ignorePatterns := "none"
 	if len(sctx.Config.IgnorePatterns) > 0 {

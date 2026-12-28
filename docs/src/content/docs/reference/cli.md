@@ -693,6 +693,18 @@ The daemon accepts this only while the CI step is actively monitoring an open PR
 
 Use `axi abort` to discard a run instead; its cancellation behavior is unchanged. Handoff is explicit and opt-in, not an automatic finish-on-green policy. If the run has already completed, no active monitor remains to hand off.
 
+## no-mistakes axi record-review
+
+Record that a reviewer outside the pipeline approved the current commit:
+
+```sh
+no-mistakes axi record-review --head <full sha> --base origin/main --reviewer "Reviewer name"
+```
+
+Record it only after that reviewer approved this exact commit, compared against `--base`, with no blocking finding left. `--head` must be the full SHA of the current commit. The command stores the reviewer's name, the commit, and the merge base of `--base` and that commit in this machine's database. It starts no run and publishes nothing.
+
+A record changes nothing unless this machine turns on [`review.accept_recorded`](/no-mistakes/reference/global-config/#machine-local-recorded-reviews) for the repository. An agent running inside a pipeline step cannot record a review.
+
 ## no-mistakes axi abort
 
 Cancel the active run for the current branch.
