@@ -21,7 +21,7 @@ func branchRunScanTargets(run *Run, gates *sql.NullString) []any {
 }
 
 func branchStepScanTargets(step *StepResult) []any {
-	return []any{&step.ID, &step.RunID, &step.StepName, &step.StepOrder, &step.Status, &step.FindingsJSON, &step.OverrideReason, &step.ApprovalReason, &step.SkipReason}
+	return []any{&step.ID, &step.RunID, &step.StepName, &step.StepOrder, &step.Status, &step.FindingsJSON, &step.OverrideReason, &step.ApprovalReason, &step.SkipReason, &step.RecordedReviewJSON}
 }
 
 // GetBranchSnapshot reads every run on exactly one repository and branch,
@@ -95,7 +95,7 @@ func (d *DB) GetBranchSnapshot(ctx context.Context, repoID, branch string) ([]Br
 	if err != nil {
 		return nil, err
 	}
-	reasons, err := steps.projection("override_reason, approval_reason, skip_reason", targets[6:]...)
+	reasons, err := steps.projection("override_reason, approval_reason, skip_reason, recorded_review", targets[6:]...)
 	if err != nil {
 		return nil, err
 	}

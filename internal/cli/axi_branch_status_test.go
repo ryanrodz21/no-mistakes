@@ -319,3 +319,25 @@ func TestBranchStatusAcceptsGreenTerminalStatesInHistory(t *testing.T) {
 		t.Fatal("unknown run status passed")
 	}
 }
+
+func TestBranchStatusNamesAReviewMadeOutsideTheRun(t *testing.T) {
+	item := branchTestSnapshot()
+	run := decodeBranchFields(t, []db.BranchRunSnapshot{item})["run"].(map[string]any)
+	if value, present := run["recorded_review"]; !present || value != nil {
+		t.Errorf("a review made in the run reads as %#v, want an explicit null", value)
+	}
+	submitted := strings.Repeat("e", 40)
+	for _, step := range item.Steps {
+		if step.StepName == types.StepReview {
+			step.RecordedReviewJSON = branchTestPtr(`{"reviewer":"outside-reviewer","head_sha":"` + submitted + `"}`)
+		}
+	}
+	run = decodeBranchFields(t, []db.BranchRunSnapshot{item})["run"].(map[string]any)
+	got, _ := run["recorded_review"].(map[string]any)
+	if got["reviewer"] != "outside-reviewer" || got["head_sha"] != submitted || got["reason"] == nil {
+		t.Errorf("recorded_review = %#v, want outside-reviewer at %s", run["recorded_review"], submitted)
+	}
+	if run["reviewed_head_sha"] != *item.Run.ReviewApprovedHeadSHA {
+		t.Errorf("reviewed_head_sha = %#v, want %s", run["reviewed_head_sha"], *item.Run.ReviewApprovedHeadSHA)
+	}
+}

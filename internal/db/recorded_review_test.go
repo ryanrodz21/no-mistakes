@@ -1,6 +1,8 @@
 package db
 
 import (
+	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/kunchenguid/no-mistakes/internal/types"
@@ -42,5 +44,64 @@ func TestStepRecordedReviewIsClearedByAResetAndNeverReadsAsAReviewHere(t *testin
 	}
 	if got, err := d.GetStepResult(review.ID); err != nil || got.RecordedReview() != nil {
 		t.Fatalf("a reset kept the claim: %+v, %v", got, err)
+	}
+}
+
+func TestReadOnlyReportsKeepAnOutsideReview(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.sqlite")
+	writer, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	repo, err := writer.InsertRepo("/tmp/reports", "https://github.com/test/reports", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := writer.InsertRun(repo.ID, "feature", "rebased", "base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := writer.InsertStepResult(run.ID, types.StepReview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports := func() (inBranch, inExport *StepRecordedReview) {
+		t.Helper()
+		reader, err := OpenReadOnly(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		items, err := reader.GetBranchSnapshot(context.Background(), repo.ID, "feature")
+		if err != nil || len(items) != 1 || len(items[0].Steps) != 1 {
+			t.Fatalf("branch snapshot = %+v, %v", items, err)
+		}
+		export, err := reader.ExportRunFacts(context.Background(), run.ID)
+		if err != nil || len(export.Steps) != 1 {
+			t.Fatalf("export = %+v, %v", export, err)
+		}
+		return items[0].Steps[0].RecordedReview(), export.Steps[0].RecordedReview
+	}
+	if inBranch, inExport := reports(); inBranch != nil || inExport != nil {
+		t.Fatalf("a review made here reads as %+v and %+v", inBranch, inExport)
+	}
+	want := StepRecordedReview{Reviewer: "outside", HeadSHA: "submitted"}
+	if err := writer.SetStepRecordedReview(review.ID, &want); err != nil {
+		t.Fatal(err)
+	}
+	inBranch, inExport := reports()
+	if inBranch == nil || *inBranch != want {
+		t.Errorf("branch snapshot = %+v, want %+v", inBranch, want)
+	}
+	if inExport == nil || *inExport != want {
+		t.Errorf("export = %+v, want %+v", inExport, want)
+	}
+	// Neither report migrates, so a database from before the column still reads.
+	if _, err := writer.sql.Exec(`ALTER TABLE step_results DROP COLUMN recorded_review`); err != nil {
+		t.Fatal(err)
+	}
+	if inBranch, inExport := reports(); inBranch != nil || inExport != nil {
+		t.Fatalf("a database without the column reads as %+v and %+v", inBranch, inExport)
 	}
 }

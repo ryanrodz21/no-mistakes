@@ -499,6 +499,16 @@ func runObjectField(rv runView) toon.Field {
 	return runObjectFieldWithKey("run", rv)
 }
 
+// recordedReviewObject names the review that Review completed from when no
+// review agent ran in the run.
+func recordedReviewObject(reviewer, headSHA string) toon.Object {
+	return toon.NewObject(
+		toon.Field{Key: "reviewer", Value: reviewer},
+		toon.Field{Key: "head_sha", Value: headSHA},
+		toon.Field{Key: "reason", Value: "approved outside this run; no review agent ran here"},
+	)
+}
+
 func runObjectFieldWithKey(key string, rv runView) toon.Field {
 	fields := []toon.Field{
 		{Key: "id", Value: rv.ID},
@@ -545,11 +555,7 @@ func runObjectFieldWithKey(key string, rv runView) toon.Field {
 	}
 	for _, s := range rv.Steps {
 		if r := s.RecordedReview; r != nil {
-			fields = append(fields, toon.Field{Key: "recorded_review", Value: toon.NewObject(
-				toon.Field{Key: "reviewer", Value: r.Reviewer},
-				toon.Field{Key: "head_sha", Value: r.HeadSHA},
-				toon.Field{Key: "reason", Value: "approved outside this run; no review agent ran here"},
-			)})
+			fields = append(fields, toon.Field{Key: "recorded_review", Value: recordedReviewObject(r.Reviewer, r.HeadSHA)})
 		}
 	}
 	if p := rv.VerificationPlan; p != nil {

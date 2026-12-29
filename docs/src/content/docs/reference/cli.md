@@ -511,6 +511,7 @@ The complete branch inventory, selected run, pinned plan and step states come fr
 | `run.outcome` | Existing terminal outcome vocabulary (including `passed`, qualified passes, failure and cancellation); `null` while nonterminal. |
 | `run.head_sha` | Full mutable run head, **not** publication or Review authority. |
 | `run.reviewed_head_sha` | Full durable Review-approved head, distinct from `head_sha` and `last_pushed_sha`; `null` when approval is unavailable or revoked. |
+| `run.recorded_review` | When Review completed from a [review recorded outside the run](#no-mistakes-axi-record-review), its `reviewer`, the full `head_sha` that reviewer approved (a rebase can make it differ from `reviewed_head_sha`) and a `reason` saying that no review agent ran; otherwise `null`. |
 | `run.last_pushed_sha`, `run.last_pushed_at`, `run.push_generation` | Exact last durable publication head, publication time in Unix seconds, and monotonically increasing publication generation; never inferred from Git refs or the mutable head. |
 | `run.push_target_kind`, `run.push_target_fingerprint`, `run.push_ref` | Durable target kind (`upstream` or `fork`), credential-free target fingerprint, and full published `refs/heads/<branch>` ref. |
 | `run.push_active` | Durable marker that a pipeline phase currently owns a possible branch-head update. A recorded last publication is not evidence that an active publication has settled. |
@@ -660,6 +661,7 @@ An active run's export is a snapshot; a subsequent call may include more rounds 
 ### JSON contract (version 1)
 
 The top-level keys are `schema_version` (currently `1`), `run_id`, `step`, and `rounds` (an ordered array).
+`recorded_review` (`reviewer` and `head_sha`) is also present when the step is a Review that completed from a [review recorded outside the run](#no-mistakes-axi-record-review); a round without findings is then not a clean review made here.
 Each round has these fields:
 
 - `round`: the step-local round number; identify a round by `(run_id, step, round)`, not by finding ID alone.
@@ -703,7 +705,7 @@ no-mistakes axi record-review --head <full sha> --base origin/main --reviewer "R
 
 Record it only after that reviewer approved this exact commit, compared against `--base`, with no blocking finding left. `--head` must be the full SHA of the current commit. The command stores the reviewer's name, the commit, and the merge base of `--base` and that commit in this machine's database. It starts no run and publishes nothing.
 
-A record changes nothing unless this machine turns on [`review.accept_recorded`](/no-mistakes/reference/global-config/#machine-local-recorded-reviews) for the repository. When a run completes Review from one, `run.recorded_review` names the reviewer and the commit in both drive output and `axi status`: report that review as made outside the run. An agent running inside a pipeline step cannot record a review.
+A record changes nothing unless this machine turns on [`review.accept_recorded`](/no-mistakes/reference/global-config/#machine-local-recorded-reviews) for the repository. When a run completes Review from one, `run.recorded_review` names the reviewer and the commit in drive output, `axi status` and `axi status --branch`, and `axi rounds` and `export` carry the same `recorded_review`: report that review as made outside the run. An agent running inside a pipeline step cannot record a review.
 
 ## no-mistakes axi abort
 
@@ -985,6 +987,9 @@ export the source with `no-mistakes export --run <source-run-id> --json` and loc
 stored source step reference, including the original source retained by repeated
 retries. `carried_from` is `null` when no source reference was stored. If the
 referenced row is unavailable, its `run_id` is `null` and the known `step_id` remains.
+
+A Review step that completed from a [review recorded outside the run](#no-mistakes-axi-record-review)
+also has `recorded_review: {"reviewer": "<name>", "head_sha": "<approved commit>"}`. Other steps omit it.
 
 Timestamps are Unix seconds. Durations are stored milliseconds, never recomputed
 from timestamps. Missing nullable facts are JSON `null`, including unreported

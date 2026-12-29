@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/kunchenguid/no-mistakes/internal/db"
+	"github.com/kunchenguid/no-mistakes/internal/ipc"
 	"github.com/kunchenguid/no-mistakes/internal/types"
 	"github.com/spf13/cobra"
 	toon "github.com/toon-format/toon-go"
@@ -17,10 +18,13 @@ import (
 // Keep the public shape separate from DB rows, which also hold private config
 // snapshots and internal bookkeeping
 type axiRoundsDocument struct {
-	SchemaVersion int            `json:"schema_version"`
-	RunID         string         `json:"run_id"`
-	Step          string         `json:"step"`
-	Rounds        []axiRoundView `json:"rounds"`
+	SchemaVersion int    `json:"schema_version"`
+	RunID         string `json:"run_id"`
+	Step          string `json:"step"`
+	// RecordedReview is present when Review completed from a review made
+	// outside the run, whose findings no round here holds.
+	RecordedReview *ipc.RecordedReviewInfo `json:"recorded_review,omitempty"`
+	Rounds         []axiRoundView          `json:"rounds"`
 }
 
 type axiRoundView struct {
@@ -121,6 +125,9 @@ func runAxiRounds(cmd *cobra.Command, step, runID string, asJSON bool) error {
 		return fail(1, fmt.Sprintf("load rounds: %v", err))
 	}
 	doc := axiRoundsDocument{SchemaVersion: 1, RunID: run.ID, Step: step, Rounds: make([]axiRoundView, 0, len(rounds))}
+	if r := selected.RecordedReview(); r != nil {
+		doc.RecordedReview = &ipc.RecordedReviewInfo{Reviewer: r.Reviewer, HeadSHA: r.HeadSHA}
+	}
 	for _, r := range rounds {
 		view, err := axiRoundFromDB(r)
 		if err != nil {
@@ -140,12 +147,15 @@ func runAxiRounds(cmd *cobra.Command, step, runID string, asJSON bool) error {
 	if err := decodeRoundJSON(string(data), &values); err != nil {
 		return err
 	}
-	emitDoc(cmd,
-		toon.Field{Key: "schema_version", Value: doc.SchemaVersion},
-		toon.Field{Key: "run_id", Value: doc.RunID},
-		toon.Field{Key: "step", Value: doc.Step},
-		toon.Field{Key: "rounds", Value: exactTOONIntegers(values["rounds"])},
-	)
+	fields := []toon.Field{
+		{Key: "schema_version", Value: doc.SchemaVersion},
+		{Key: "run_id", Value: doc.RunID},
+		{Key: "step", Value: doc.Step},
+	}
+	if r := doc.RecordedReview; r != nil {
+		fields = append(fields, toon.Field{Key: "recorded_review", Value: recordedReviewObject(r.Reviewer, r.HeadSHA)})
+	}
+	emitDoc(cmd, append(fields, toon.Field{Key: "rounds", Value: exactTOONIntegers(values["rounds"])})...)
 	return nil
 }
 

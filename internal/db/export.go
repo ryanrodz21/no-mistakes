@@ -46,7 +46,10 @@ type ExportStep struct {
 	ResponseOrigin string            `json:"response_origin"`
 	CIAttempt      *string           `json:"ci_attempt"`
 	CarriedFrom    *ExportStepSource `json:"carried_from"`
-	Rounds         []ExportRound     `json:"rounds"`
+	// RecordedReview is present when Review completed from a review made
+	// outside the run.
+	RecordedReview *StepRecordedReview `json:"recorded_review,omitempty"`
+	Rounds         []ExportRound       `json:"rounds"`
 }
 
 // ExportStepSource identifies the stored source of reused work. RunID stays
@@ -128,16 +131,29 @@ func (d *DB) ExportRunFacts(ctx context.Context, runID string) (*RunExport, erro
 	if err != nil {
 		return nil, fmt.Errorf("read export run: %w", err)
 	}
+	steps, err := readSchema(ctx, tx, "step_results", "id")
+	if err != nil {
+		return nil, err
+	}
+	// Exports a database from before this column existed, which holds none.
+	recordedReview, err := steps.projection("recorded_review", new(*string))
+	if err != nil {
+		return nil, err
+	}
+	if recordedReview != "NULL" {
+		recordedReview = "s." + recordedReview
+	}
 	byStep := map[string]int{}
-	err = readExportRows(ctx, tx, `SELECT s.id, s.step_name, s.step_order, s.status, s.exit_code, s.started_at, s.completed_at, s.duration_ms, s.response_origin, NULLIF(s.carried_from, ''), source.run_id FROM step_results s LEFT JOIN step_results source ON source.id = s.carried_from WHERE s.run_id = ? ORDER BY s.step_order, s.id`, runID, func(row scanner) error {
+	err = readExportRows(ctx, tx, `SELECT s.id, s.step_name, s.step_order, s.status, s.exit_code, s.started_at, s.completed_at, s.duration_ms, s.response_origin, NULLIF(s.carried_from, ''), source.run_id, `+recordedReview+` FROM step_results s LEFT JOIN step_results source ON source.id = s.carried_from WHERE s.run_id = ? ORDER BY s.step_order, s.id`, runID, func(row scanner) error {
 		s := ExportStep{Rounds: []ExportRound{}}
-		var sourceStepID, sourceRunID *string
-		if err := row.Scan(&s.ID, &s.Name, &s.Order, &s.Status, &s.ExitCode, &s.StartedAt, &s.CompletedAt, &s.DurationMS, &s.ResponseOrigin, &sourceStepID, &sourceRunID); err != nil {
+		var sourceStepID, sourceRunID, recorded *string
+		if err := row.Scan(&s.ID, &s.Name, &s.Order, &s.Status, &s.ExitCode, &s.StartedAt, &s.CompletedAt, &s.DurationMS, &s.ResponseOrigin, &sourceStepID, &sourceRunID, &recorded); err != nil {
 			return err
 		}
 		if sourceStepID != nil {
 			s.CarriedFrom = &ExportStepSource{RunID: sourceRunID, StepID: *sourceStepID}
 		}
+		s.RecordedReview = (&StepResult{RecordedReviewJSON: recorded}).RecordedReview()
 		byStep[s.ID] = len(out.Steps)
 		out.Steps = append(out.Steps, s)
 		return nil

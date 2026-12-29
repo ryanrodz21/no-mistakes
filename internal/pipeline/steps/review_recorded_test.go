@@ -95,9 +95,8 @@ func moveBaseAndRebase(t *testing.T, sctx *pipeline.StepContext) {
 	sctx.Run.HeadSHA = gitCmd(t, dir, "rev-parse", "HEAD")
 }
 
-// previousReview adds a newer run on the branch whose Review recorded a round
-// and ended with status.
-func previousReview(t *testing.T, sctx *pipeline.StepContext, status types.StepStatus) {
+// earlierRun adds a newer run on the branch whose Review has not started.
+func earlierRun(t *testing.T, sctx *pipeline.StepContext) *db.StepResult {
 	t.Helper()
 	run, err := sctx.DB.InsertRun(sctx.Repo.ID, sctx.Run.Branch, sctx.Run.HeadSHA, sctx.Run.BaseSHA)
 	if err != nil {
@@ -107,6 +106,14 @@ func previousReview(t *testing.T, sctx *pipeline.StepContext, status types.StepS
 	if err != nil {
 		t.Fatal(err)
 	}
+	return step
+}
+
+// previousReview adds a newer run on the branch whose Review recorded a round
+// and ended with status.
+func previousReview(t *testing.T, sctx *pipeline.StepContext, status types.StepStatus) {
+	t.Helper()
+	step := earlierRun(t, sctx)
 	if _, err := sctx.DB.InsertStepRound(step.ID, 1, "initial", nil, nil, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +147,9 @@ func TestRecordedReviewCompletesReviewWithoutAnAgent(t *testing.T) {
 		{name: "an earlier unfinished review, then a completed one", arrange: func(t *testing.T, sctx *pipeline.StepContext) {
 			previousReview(t, sctx, types.StepStatusAwaitingApproval)
 			previousReview(t, sctx, types.StepStatusCompleted)
+		}},
+		{name: "an earlier run that never reached Review", arrange: func(t *testing.T, sctx *pipeline.StepContext) {
+			earlierRun(t, sctx)
 		}},
 		{name: "another branch's unfinished review", arrange: func(t *testing.T, sctx *pipeline.StepContext) {
 			branch := sctx.Run.Branch
@@ -242,11 +252,27 @@ func TestRecordedReviewThatDoesNotCoverTheChangeIsIgnored(t *testing.T) {
 		}},
 		{"an earlier review that a run stopping before Review hides", func(t *testing.T, sctx *pipeline.StepContext, _ string) {
 			previousReview(t, sctx, types.StepStatusAwaitingApproval)
-			run, err := sctx.DB.InsertRun(sctx.Repo.ID, sctx.Run.Branch, sctx.Run.HeadSHA, sctx.Run.BaseSHA)
-			if err != nil {
+			earlierRun(t, sctx)
+		}},
+		{"an earlier parked review whose round was never stored", func(t *testing.T, sctx *pipeline.StepContext, _ string) {
+			step := earlierRun(t, sctx)
+			if err := sctx.DB.StartStep(step.ID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := sctx.DB.InsertStepResult(run.ID, types.StepReview); err != nil {
+			findings := `{"findings":[{"id":"f1","severity":"error","description":"open"}]}`
+			if err := sctx.DB.ParkStepForApproval(step.RunID, step.ID, types.StepStatusAwaitingApproval, 0, 1, &findings); err != nil {
+				t.Fatal(err)
+			}
+			if rounds, err := sctx.DB.GetRoundsByStep(step.ID); err != nil || len(rounds) != 0 {
+				t.Fatalf("rounds = %v, %v, want none", rounds, err)
+			}
+		}},
+		{"an earlier review skipped after it started", func(t *testing.T, sctx *pipeline.StepContext, _ string) {
+			step := earlierRun(t, sctx)
+			if err := sctx.DB.StartStep(step.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := sctx.DB.UpdateStepStatus(step.ID, types.StepStatusSkipped); err != nil {
 				t.Fatal(err)
 			}
 		}},

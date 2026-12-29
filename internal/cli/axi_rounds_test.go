@@ -309,3 +309,32 @@ func TestAxiRoundsMissingDatabaseDoesNotCreateState(t *testing.T) {
 		t.Fatalf("query created state directories: %v", err)
 	}
 }
+
+func TestAxiRoundsNamesAReviewMadeOutsideTheRun(t *testing.T) {
+	repoDir, _, database, repo := setupAxiQueryRepo(t)
+	chdir(t, repoDir)
+	r, err := database.InsertRun(repo.ID, "feature/outside", "head", "base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	step, err := database.InsertStepResult(r.ID, types.StepReview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertAxiRound(t, database, step.ID, 1, "initial", nil)
+	for _, recorded := range []*db.StepRecordedReview{nil, {Reviewer: "outside-reviewer", HeadSHA: "submitted"}} {
+		if err := database.SetStepRecordedReview(step.ID, recorded); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"--step", "review", "--run", r.ID}, {"--step", "review", "--run", r.ID, "--json"}} {
+			out, err := executeAxiRounds(t, args...)
+			if err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+			named := strings.Contains(out, "recorded_review") && strings.Contains(out, "outside-reviewer") && strings.Contains(out, "submitted")
+			if named != (recorded != nil) || strings.Contains(out, "recorded_review") != named {
+				t.Errorf("%v with %+v:\n%s", args, recorded, out)
+			}
+		}
+	}
+}

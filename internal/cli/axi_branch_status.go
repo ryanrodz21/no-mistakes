@@ -103,6 +103,12 @@ func branchStatusFields(repoID, branch string, snapshot []db.BranchRunSnapshot) 
 				// A nil database keeps this conversion confined to snapshot data.
 				outcome = outcomeForRun(runViewFromDB(r, item.Steps, nil))
 			}
+			var outsideReview any
+			for _, step := range item.Steps {
+				if recorded := step.RecordedReview(); recorded != nil {
+					outsideReview = recordedReviewObject(recorded.Reviewer, recorded.HeadSHA)
+				}
+			}
 			selected = toon.Object{Fields: []toon.Field{
 				{Key: "id", Value: r.ID},
 				{Key: "repository_id", Value: r.RepoID},
@@ -113,6 +119,7 @@ func branchStatusFields(repoID, branch string, snapshot []db.BranchRunSnapshot) 
 				{Key: "outcome", Value: outcome},
 				{Key: "head_sha", Value: r.HeadSHA},
 				{Key: "reviewed_head_sha", Value: nullableValue(r.ReviewApprovedHeadSHA)},
+				{Key: "recorded_review", Value: outsideReview},
 				{Key: "last_pushed_sha", Value: nullableValue(r.LastPushedSHA)},
 				{Key: "last_pushed_at", Value: nullableValue(r.LastPushedAt)},
 				{Key: "push_generation", Value: nullableValue(r.PushGeneration)},
