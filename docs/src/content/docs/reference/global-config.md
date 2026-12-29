@@ -1585,7 +1585,7 @@ repository_overrides:
       accept_recorded: true
 ```
 
-After that reviewer approves a commit, record it with [`axi record-review`](/no-mistakes/reference/cli/#no-mistakes-axi-record-review) and start the run. The [Review step](/no-mistakes/reference/pipeline-steps/#review) owns when a record counts. Every later step still runs. A record approves one commit, so [`reuse_identical_validation`](#reuse_identical_validation) never carries a run that completed Review from one.
+After that reviewer approves a commit, record it with [`axi record-review`](/no-mistakes/reference/cli/#no-mistakes-axi-record-review) and start the run. The [Review step](/no-mistakes/reference/pipeline-steps/#review) owns when a record counts. Every later step still runs. A record approves one commit, so [`reuse_identical_validation`](#reuse_identical_validation) never carries a run that completed Review from one. A no-mistakes version without this setting rejects the key, so remove it before you go back to one.
 
 :::caution
 The record is this machine's word that the review happened; nothing checks the reviewer's verdict. The outside reviewer does not receive the pipeline's review prompt, so give it the repository's `review.path_instructions` and the intent yourself.

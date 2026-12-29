@@ -3,6 +3,7 @@ package steps
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -168,6 +169,34 @@ func TestRecordedReviewCompletesReviewWithoutAnAgent(t *testing.T) {
 				t.Errorf("stored provenance = %+v, want outside-reviewer at %s", got, submitted)
 			}
 		})
+	}
+}
+
+func TestExecutorCompletesReviewFromARecordedReview(t *testing.T) {
+	h := newIncrementalHarness(t, 1, func(int, agent.RunOpts) (*agent.Result, error) {
+		return nil, errors.New("a review agent ran")
+	})
+	h.cfg.Review.AcceptRecorded = true
+	if err := h.db.RecordReview(db.RecordedReview{RepoID: h.repo.ID, HeadSHA: h.run.HeadSHA, BaseSHA: h.base, Reviewer: "outside-reviewer"}); err != nil {
+		t.Fatal(err)
+	}
+	done, _ := h.start(t, false)
+	if err := waitDone(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if calls := h.agent.snapshot(); len(calls) != 0 {
+		t.Fatalf("ran %d review turns, want none", len(calls))
+	}
+	step := h.reviewStep(t)
+	if got := step.RecordedReview(); step.Status != types.StepStatusCompleted || got == nil || got.HeadSHA != h.run.HeadSHA {
+		t.Errorf("review step = %s with provenance %+v, want completed at %s", step.Status, got, h.run.HeadSHA)
+	}
+	run, err := h.db.GetRun(h.run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.ReviewApprovedHeadSHA == nil || *run.ReviewApprovedHeadSHA != h.run.HeadSHA {
+		t.Errorf("approved head = %v, want %s", run.ReviewApprovedHeadSHA, h.run.HeadSHA)
 	}
 }
 

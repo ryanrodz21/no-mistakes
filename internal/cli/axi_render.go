@@ -111,6 +111,7 @@ type stepView struct {
 	PendingFixSource string
 	QuietWarning     time.Duration
 	SkipReason       string
+	RecordedReview   *ipc.RecordedReviewInfo
 }
 
 // runView is a render-ready view of a pipeline run.
@@ -186,6 +187,7 @@ func runViewFromIPC(r *ipc.RunInfo) runView {
 			PendingFixSource: s.PendingFixSource,
 			WorkScope:        s.WorkScope,
 			SkipReason:       s.SkipReason,
+			RecordedReview:   s.RecordedReview,
 		}
 		if s.LastActivity != nil {
 			sv.LastActivity = *s.LastActivity
@@ -235,6 +237,9 @@ func runViewFromDB(r *db.Run, steps []*db.StepResult, database *db.DB) runView {
 		}
 		if s.SkipReason != nil {
 			sv.SkipReason = *s.SkipReason
+		}
+		if r := s.RecordedReview(); r != nil {
+			sv.RecordedReview = &ipc.RecordedReviewInfo{Reviewer: r.Reviewer, HeadSHA: r.HeadSHA}
 		}
 		if s.LastActivity != nil {
 			sv.LastActivity = *s.LastActivity
@@ -537,6 +542,15 @@ func runObjectFieldWithKey(key string, rv runView) toon.Field {
 			toon.Field{Key: "steps", Value: strings.Join(names, ",")},
 			toon.Field{Key: "reason", Value: "identical tree, diff base, and configuration; these steps were not re-run"},
 		)})
+	}
+	for _, s := range rv.Steps {
+		if r := s.RecordedReview; r != nil {
+			fields = append(fields, toon.Field{Key: "recorded_review", Value: toon.NewObject(
+				toon.Field{Key: "reviewer", Value: r.Reviewer},
+				toon.Field{Key: "head_sha", Value: r.HeadSHA},
+				toon.Field{Key: "reason", Value: "approved outside this run; no review agent ran here"},
+			)})
+		}
 	}
 	if p := rv.VerificationPlan; p != nil {
 		fields = append(fields, toon.Field{Key: "verification_plan", Value: toon.NewObject(

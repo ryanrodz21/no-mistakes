@@ -1804,6 +1804,9 @@ func stepToInfo(d *db.DB, s *db.StepResult) ipc.StepResultInfo {
 	if s.SkipReason != nil {
 		info.SkipReason = *s.SkipReason
 	}
+	if r := s.RecordedReview(); r != nil {
+		info.RecordedReview = &ipc.RecordedReviewInfo{Reviewer: r.Reviewer, HeadSHA: r.HeadSHA}
+	}
 	if s.AutoFixLimit != nil {
 		info.AutoFixLimit = *s.AutoFixLimit
 	}

@@ -703,7 +703,7 @@ no-mistakes axi record-review --head <full sha> --base origin/main --reviewer "R
 
 Record it only after that reviewer approved this exact commit, compared against `--base`, with no blocking finding left. `--head` must be the full SHA of the current commit. The command stores the reviewer's name, the commit, and the merge base of `--base` and that commit in this machine's database. It starts no run and publishes nothing.
 
-A record changes nothing unless this machine turns on [`review.accept_recorded`](/no-mistakes/reference/global-config/#machine-local-recorded-reviews) for the repository. An agent running inside a pipeline step cannot record a review.
+A record changes nothing unless this machine turns on [`review.accept_recorded`](/no-mistakes/reference/global-config/#machine-local-recorded-reviews) for the repository. When a run completes Review from one, `run.recorded_review` names the reviewer and the commit in both drive output and `axi status`: report that review as made outside the run. An agent running inside a pipeline step cannot record a review.
 
 ## no-mistakes axi abort
 

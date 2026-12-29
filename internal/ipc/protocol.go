@@ -721,6 +721,15 @@ type StepResultInfo struct {
 	// pipeline.ApprovalOverrideVerifier and db.StepResult.OverrideReason.
 	OverrideReason string `json:"override_reason,omitempty"`
 	SkipReason     string `json:"skip_reason,omitempty"`
+	// RecordedReview is present when the Review step completed from a review
+	// made outside the run, so no surface reports it as the pipeline's own.
+	RecordedReview *RecordedReviewInfo `json:"recorded_review,omitempty"`
+}
+
+// RecordedReviewInfo names who approved which commit outside the run.
+type RecordedReviewInfo struct {
+	Reviewer string `json:"reviewer"`
+	HeadSHA  string `json:"head_sha"`
 }
 
 // --- Events (for subscribe stream) ---

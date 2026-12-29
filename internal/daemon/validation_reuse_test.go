@@ -79,6 +79,44 @@ func TestValidationConfigDigestChangesWithEveryVerdictInput(t *testing.T) {
 	}
 }
 
+func TestRunInfoReportsAReviewMadeOutsideTheRun(t *testing.T) {
+	p := paths.WithRoot(t.TempDir())
+	if err := p.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(p.DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	repo, err := d.InsertRepoWithID("r", "/tmp/r", "https://github.com/t/r", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := strings.Repeat("a", 40)
+	run, err := d.InsertRun(repo.ID, "feature", head, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := d.InsertStepResult(run.ID, types.StepReview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []*db.StepRecordedReview{nil, {Reviewer: "outside-reviewer", HeadSHA: head}} {
+		if err := d.SetStepRecordedReview(review.ID, want); err != nil {
+			t.Fatal(err)
+		}
+		steps, err := d.GetStepsByRun(run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := runToInfo(d, run, steps).Steps[0].RecordedReview
+		if (got == nil) != (want == nil) || (got != nil && (got.Reviewer != want.Reviewer || got.HeadSHA != want.HeadSHA)) {
+			t.Errorf("recorded review = %+v, want %+v", got, want)
+		}
+	}
+}
+
 func TestRunInfoReportsAReusedValidation(t *testing.T) {
 	p := paths.WithRoot(t.TempDir())
 	if err := p.EnsureDirs(); err != nil {
